@@ -39,9 +39,22 @@ else
 fi
 codesign --verify --strict "$bundle"
 ditto -c -k --keepParent "$bundle" "$output/Wiremark.zip"
+
+image_folder="$output/disk-image"
+mkdir -p "$image_folder"
+ditto "$bundle" "$image_folder/Wiremark.app"
+ln -s /Applications "$image_folder/Applications"
+hdiutil create -volname Wiremark -fs HFS+ -srcfolder "$image_folder" -format UDZO "$output/Wiremark.dmg"
+if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+    codesign --force --sign "$CODESIGN_IDENTITY" --timestamp "$output/Wiremark.dmg"
+    codesign --verify --strict "$output/Wiremark.dmg"
+fi
+hdiutil verify "$output/Wiremark.dmg"
+
 if [[ -d "$root/dist/Wiremark.app" ]]; then
     mv "$root/dist/Wiremark.app" "$output/previous.app"
 fi
 mv "$bundle" "$root/dist/Wiremark.app"
 mv -f "$output/Wiremark.zip" "$root/dist/Wiremark.zip"
-echo "Built $root/dist/Wiremark.app"
+mv -f "$output/Wiremark.dmg" "$root/dist/Wiremark.dmg"
+echo "Built $root/dist/Wiremark.dmg"

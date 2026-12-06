@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Lekshan-Rajapaksha/wiremark/releases/latest/download/Wiremark.zip"><strong>Download for Mac</strong></a>
+  <a href="https://github.com/Lekshan-Rajapaksha/wiremark/releases/latest/download/Wiremark.dmg"><strong>Download for Mac</strong></a>
   · <a href="https://github.com/Lekshan-Rajapaksha/wiremark/releases">Releases</a>
   · <a href="https://github.com/Lekshan-Rajapaksha/wiremark/archive/refs/heads/main.zip">Download source code</a>
 </p>
@@ -34,7 +34,9 @@ Captured from Wiremark running in **Preview Data** mode.
 
 ## Install
 
-Wiremark supports **macOS 14 or later** on **Apple silicon and Intel**. Extract `Wiremark.zip`, move `Wiremark.app` to Applications, and open it. The download button becomes active when the first release includes a `Wiremark.zip` asset. You can also [build from source](#build-from-source).
+Wiremark supports **macOS 14 or later** on **Apple silicon and Intel**. Open `Wiremark.dmg`, drag **Wiremark** into the **Applications** folder shown in the disk image, then eject the image. Open Wiremark from Applications.
+
+Check the [release notes](https://github.com/Lekshan-Rajapaksha/wiremark/releases/latest) for signing and notarization status. macOS Gatekeeper may block downloaded builds that lack Apple notarization. You can also [build from source](#build-from-source).
 
 Recording starts when Wiremark opens and continues with the dashboard closed. Click the menu-bar readout for full rates, use **Pause Monitoring** to take a break, or enable **Open at login** in Settings. Try **Settings → Preview data** to see sample charts.
 
@@ -81,12 +83,12 @@ swift test
 open dist/Wiremark.app
 ```
 
-The script creates a universal app and `dist/Wiremark.zip`. Pass `arm64` or `x86_64` for a single architecture. With the app closed, run `open dist/Wiremark.app --args --preview` to launch with sample data.
+The script creates a universal app, a drag-to-Applications installer at `dist/Wiremark.dmg`, and a ZIP archive. Pass `arm64` or `x86_64` for a single architecture. With the app closed, run `open dist/Wiremark.app --args --preview` to launch with sample data.
 
 The project uses SwiftUI, AppKit, SystemConfiguration, IOKit, and SQLite. It has no third-party runtime dependencies.
 
 ## Publish a release
 
-Upload `dist/Wiremark.zip` as a GitHub release asset with the exact filename `Wiremark.zip`. The download button points to the latest published release. The build is ad-hoc signed by default. A maintainer with a Developer ID certificate can set `CODESIGN_IDENTITY` when building, then [notarize and staple the app](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) before re-creating the release ZIP.
+Upload `dist/Wiremark.dmg` as a GitHub release asset with the exact filename `Wiremark.dmg`. The download button points to the latest published release. The app is ad-hoc signed by default. To prepare an installer for public distribution, set `CODESIGN_IDENTITY` to a **Developer ID Application** identity before building. [Notarize and staple the signed DMG](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) before uploading it.
 
 Report reproducible bugs or request features through [GitHub Issues](https://github.com/Lekshan-Rajapaksha/wiremark/issues).
