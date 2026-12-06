@@ -88,6 +88,7 @@ struct SeriesKey: Hashable, Sendable {
 struct TrafficRow: Identifiable, Sendable {
     var id: String { name }
     var name: String
+    var displayName: String { AppIdentity(stored: name).processName }
     var bytes: Bytes
     var peak: Int64 = 0
 }
@@ -143,7 +144,7 @@ enum RowSort: String, CaseIterable, Identifiable {
             case .name: values = (0, 0)
             }
             return values.0 == values.1
-                ? (a.name.localizedStandardCompare(b.name) == .orderedAscending)
+                ? (a.displayName.localizedStandardCompare(b.displayName) == .orderedAscending)
                 : (values.0 > values.1)
         }
     }

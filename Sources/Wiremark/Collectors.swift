@@ -155,20 +155,34 @@ struct NetTopParser {
     }
 }
 
-struct SocketDiffer {
+struct SocketDiffer: Sendable {
     private var previous: NetTopParser.Snapshot?
+    private var resolver = ProcessAppResolver()
     private(set) var activePIDs: [String: Int32] = [:]
+    private(set) var appLocations: [String: ProcessAppLocation] = [:]
 
-    mutating func diff(_ snapshot: NetTopParser.Snapshot) -> [SeriesKey: Bytes] {
+    mutating func diff(_ snapshot: NetTopParser.Snapshot,
+                       resolveApplications: Bool = false, at now: Date = .now) -> [SeriesKey: Bytes] {
         defer { previous = snapshot }
         activePIDs.removeAll(keepingCapacity: true)
+        appLocations.removeAll(keepingCapacity: true)
         guard let previous else { return [:] }
         var result: [SeriesKey: Bytes] = [:]
+        var appKeys: [String: String] = [:]
         for (key, sample) in snapshot {
             let delta = sample.bytes.since(previous[key]?.bytes ?? .init())
             guard delta.total > 0 else { continue }
-            activePIDs[sample.processName] = sample.pid
-            let app = SeriesKey(kind: .app, adapter: key.adapter, name: sample.processName)
+            let appName: String
+            if let cached = appKeys[key.process] {
+                appName = cached
+            } else {
+                let location = resolveApplications ? resolver.location(for: key.process, pid: sample.pid, now: now) : nil
+                appName = AppIdentity(processName: sample.processName, bundleIdentifier: location?.identifier).stored
+                appKeys[key.process] = appName
+                if let location { appLocations[appName] = location }
+            }
+            activePIDs[appName] = sample.pid
+            let app = SeriesKey(kind: .app, adapter: key.adapter, name: appName)
             result[app, default: .init()] += delta
             if let host = sample.endpoint {
                 let destination = SeriesKey(kind: .destination, adapter: key.adapter, name: host)
@@ -179,6 +193,12 @@ struct SocketDiffer {
     }
 }
 
+struct SocketReadResult: Sendable {
+    let capturedAt: Date
+    let differ: SocketDiffer
+    let deltas: [SeriesKey: Bytes]
+}
+
 // A one-shot read avoids keeping nettop running between samples.
 final class NetTopRead: @unchecked Sendable {
     private static let queue = DispatchQueue(label: "Wiremark.nettop", qos: .utility)
@@ -186,7 +206,7 @@ final class NetTopRead: @unchecked Sendable {
     private let process = Process()
     private let pipe = Pipe()
 
-    init(receive: @escaping @Sendable (NetTopParser.Snapshot?) -> Void) throws {
+    init(previous: SocketDiffer, receive: @escaping @Sendable (SocketReadResult?) -> Void) throws {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/nettop")
         process.arguments = ["-n", "-L", "1", "-J", "interface,bytes_in,bytes_out"]
         process.standardOutput = pipe
@@ -198,7 +218,11 @@ final class NetTopRead: @unchecked Sendable {
             Self.queue.async { [weak self] in
                 guard let self else { return }
                 if data.isEmpty {
-                    receive(self.parser.finish())
+                    guard let snapshot = self.parser.finish() else { receive(nil); return }
+                    let now = Date()
+                    var differ = previous
+                    let delta = differ.diff(snapshot, resolveApplications: true, at: now)
+                    receive(SocketReadResult(capturedAt: now, differ: differ, deltas: delta))
                 } else {
                     _ = self.parser.consume(data)
                 }

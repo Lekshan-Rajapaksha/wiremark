@@ -236,7 +236,8 @@ struct OverviewPage: View {
                         Button { openActivity(.init(kind: .app, focus: app.name)) } label: {
                             HStack(spacing: 8) {
                                 AppGlyph(name: app.name, pid: monitor.activePID(for: app.name))
-                                Text(app.name).lineLimit(1)
+                                Text(app.displayName).lineLimit(1)
+                                    .help(AppIdentity(stored: app.name).bundleIdentifier ?? app.displayName)
                                     .font(.system(size: 12, weight: .medium))
                                 Spacer(minLength: 4)
                                 Text(Display.bytes(app.bytes.total))

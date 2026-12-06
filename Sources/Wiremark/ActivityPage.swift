@@ -232,7 +232,8 @@ struct ActivityPage: View {
                             Button {
                                 state.selection.focus = nil
                             } label: {
-                                Label(state.resolved[focus] ?? focus, systemImage: "xmark.circle").lineLimit(1)
+                                Label(state.resolved[focus] ?? AppIdentity(stored: focus).processName, systemImage: "xmark.circle")
+                                    .lineLimit(1)
                             }
                             .buttonStyle(WireButtonStyle(highlighted: true))
                             .help("Clear focus")
@@ -330,7 +331,7 @@ struct ActivityPage: View {
 
     private var breakdown: some View {
         let rows = state.search.isEmpty ? report.rows : report.rows.filter { row in
-            row.name.localizedCaseInsensitiveContains(state.search) ||
+            row.displayName.localizedCaseInsensitiveContains(state.search) ||
                 state.resolved[row.name]?.localizedCaseInsensitiveContains(state.search) == true
         }
         let ordered = state.sort == .total ? rows : state.sort.rows(rows)
@@ -390,7 +391,7 @@ struct ActivityPage: View {
         let kind = state.selection.kind
         let title = kind == .interface
             ? (row.name == "device" ? "Wi-Fi and Ethernet" : adapterName(row.name))
-            : (state.resolved[row.name] ?? row.name)
+            : (state.resolved[row.name] ?? row.displayName)
         return VStack(spacing: 0) {
             Button {
                 if state.selection.kind == .destination {
@@ -411,6 +412,7 @@ struct ActivityPage: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                            .help(AppIdentity(stored: row.name).bundleIdentifier ?? title)
                         if title != row.name, state.selection.kind == .destination {
                             Text(row.name).font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.muted)
                         }
@@ -482,7 +484,7 @@ struct ActivityPage: View {
                     }.joined(separator: "\r\n")
                 } else {
                     csv = "name,download_bytes,upload_bytes,total_bytes,peak_interface_bytes_per_second\r\n" + rows.map {
-                        "\(Self.csvField($0.name)),\($0.bytes.down),\($0.bytes.up),\($0.bytes.total),\($0.peak)"
+                        "\(Self.csvField($0.displayName)),\($0.bytes.down),\($0.bytes.up),\($0.bytes.total),\($0.peak)"
                     }.joined(separator: "\r\n")
                 }
                 try csv.write(to: destination, atomically: true, encoding: .utf8)

@@ -46,7 +46,7 @@ struct LivePage: View {
             .fixedSize()
             if let focus {
                 Button { self.focus = nil } label: {
-                    Label(focus, systemImage: "xmark.circle").lineLimit(1)
+                    Label(AppIdentity(stored: focus).processName, systemImage: "xmark.circle").lineLimit(1)
                 }
                 .buttonStyle(WireButtonStyle(highlighted: true))
                 .help("Clear app focus")
@@ -88,7 +88,7 @@ struct LivePage: View {
         }
         return VStack(alignment: .leading, spacing: 15) {
             HStack(alignment: .top) {
-                PanelHeading(title: "Throughput", subtitle: focus.map { "Socket activity for \($0)" } ?? (monitor.sampleInterval == 1 ? "Sampled every second" : "Sampled about every \(monitor.sampleInterval) seconds"))
+                PanelHeading(title: "Throughput", subtitle: focus.map { "Socket activity for \(AppIdentity(stored: $0).processName)" } ?? (monitor.sampleInterval == 1 ? "Sampled every second" : "Sampled about every \(monitor.sampleInterval) seconds"))
                 Spacer()
                 TrafficLegend()
             }
@@ -107,7 +107,7 @@ struct LivePage: View {
 
     private var activeApps: some View {
         let entries = applications
-        let visible = entries.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+        let visible = entries.filter { search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search) }
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
                 PanelHeading(title: "Active processes", subtitle: "Recent throughput · Select a process to focus")
@@ -129,7 +129,8 @@ struct LivePage: View {
                         } label: {
                             HStack(spacing: 10) {
                                 AppGlyph(name: entry.name, pid: monitor.activePID(for: entry.name))
-                                Text(entry.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                                Text(entry.displayName).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                                    .help(AppIdentity(stored: entry.name).bundleIdentifier ?? entry.displayName)
                                 Spacer()
                                 rateText(entry.bytes.down, arrow: "↓", color: Ink.mint)
                                 rateText(entry.bytes.up, arrow: "↑", color: Ink.amber)

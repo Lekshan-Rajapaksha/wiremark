@@ -16,6 +16,22 @@
 
 Wiremark shows what is using your Mac’s bandwidth, how much data you used on each network, and whether you are approaching a monthly data budget. It runs in the menu bar and stores history on your Mac.
 
+## Screenshots
+
+Captured from Wiremark running in **Preview Data** mode.
+
+### Overview
+
+![Monthly usage, current throughput, router totals, and seven days of download and upload curves](Resources/Screenshots/overview.png)
+
+### Activity
+
+![Seven days of recorded app traffic with download and upload curves and the app breakdown](Resources/Screenshots/activity.png)
+
+### Live Monitor
+
+![Live download and upload rates, a rolling throughput chart, and active processes with native app icons](Resources/Screenshots/live-monitor.png)
+
 ## Install
 
 Wiremark supports **macOS 14 or later** on **Apple silicon and Intel**. Extract `Wiremark.zip`, move `Wiremark.app` to Applications, and open it. The download button becomes active when the first release includes a `Wiremark.zip` asset. You can also [build from source](#build-from-source).
@@ -49,7 +65,7 @@ Background writes are batched. Wiremark pauses sampling during sleep, skips many
 
 - **Device usage** comes from the Mac’s 64-bit interface counters. The overall total combines Wi-Fi and Ethernet. Tunnel and loopback interfaces can be inspected separately. Device totals include local transfers and protocol overhead, so they can differ from an ISP bill.
 - **Router usage** uses a salted identifier derived from the configured gateway’s hardware address in the local neighbor cache. Wiremark stores the identifier. Optional Wi-Fi names require Location Services. Traffic without a reliable router assignment appears under **Unassigned**.
-- **Apps and endpoints** use one-shot snapshots from macOS `nettop`. Short connections, VPNs, and proxies can affect coverage. Endpoint hostname lookup is optional and uses the system’s reverse DNS resolver.
+- **Apps and endpoints** use one-shot snapshots from macOS `nettop`. App rows use the owning bundle’s icon, including for nested helpers. Standalone processes use a process symbol. Short connections, VPNs, and proxies can affect coverage. Endpoint hostname lookup is optional and uses the system’s reverse DNS resolver.
 - **Charts and history** use local one-minute buckets. When a counter sample spans multiple minutes, the app allocates bytes in proportion to elapsed time and preserves the total. Chart curves pass through the recorded values. SQLite history lives at `~/Library/Application Support/Wiremark/traffic.sqlite3` and defaults to 90 days of retention.
 - **Data stays on the Mac.** Wiremark has no account or telemetry and does not inspect packet payloads.
 

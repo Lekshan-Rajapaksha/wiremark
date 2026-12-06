@@ -514,12 +514,12 @@ final class Monitor {
         socketGeneration = generation
         lastSocketRequest = now
         do {
-            socketRead = try NetTopRead { [weak self] snapshot in
+            socketRead = try NetTopRead(previous: socketDiffer) { [weak self] result in
                 DispatchQueue.main.async {
                     guard let self, self.socketGeneration == generation else { return }
                     self.socketRead = nil
-                    if let snapshot {
-                        self.recordSockets(snapshot, arrival: .now)
+                    if let result {
+                        self.recordSockets(result)
                     } else {
                         self.socketFailed(at: .now)
                     }
@@ -530,22 +530,23 @@ final class Monitor {
         }
     }
 
-    private func recordSockets(_ snapshot: NetTopParser.Snapshot, arrival: Date) {
+    private func recordSockets(_ result: SocketReadResult) {
         if socketStatus != .active { socketStatus = .active }
-        let end = arrival
+        let end = result.capturedAt
         let start = latestSocketSample
         latestSocketSample = end
-        let deltas = socketDiffer.diff(snapshot)
+        socketDiffer = result.differ
         activeProcessIDs = socketDiffer.activePIDs
+        if !socketDiffer.appLocations.isEmpty { AppIconCatalog.shared.observe(socketDiffer.appLocations) }
         guard let start else { return }
         let elapsed = end.timeIntervalSince(start)
         guard elapsed > 0 else { return }
         lastMeasuredSocketSample = end
-        if networkDirty { refreshNetworks(now: arrival) }
+        if networkDirty { refreshNetworks(now: end) }
 
         appRates.removeAll(keepingCapacity: true)
         socketRates.removeAll(keepingCapacity: true)
-        for (key, bytes) in deltas {
+        for (key, bytes) in result.deltas {
             var attributed = key
             attributed.network = assignments.identity(on: key.adapter, since: start)?.id ?? NetworkIdentity.unassigned
             let rate = bytes.rate(over: elapsed)
