@@ -237,6 +237,18 @@ struct TrafficLegend: View {
         HStack(spacing: 14) {
             key("Download", color: Ink.mint)
             key("Upload", color: Ink.amber)
+            HStack(spacing: 5) {
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: 1))
+                    path.addLine(to: CGPoint(x: 12, y: 1))
+                }
+                .stroke(Ink.muted, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [3, 3]))
+                .frame(width: 12, height: 2)
+                .accessibilityHidden(true)
+                Text("Gap").foregroundStyle(Ink.muted).font(.system(size: 11, weight: .medium))
+            }
+            .accessibilityLabel("Missing samples")
+            .help("Dashed lines connect measured values across missing samples.")
         }
         .fixedSize()
     }

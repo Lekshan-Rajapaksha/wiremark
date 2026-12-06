@@ -16,8 +16,11 @@ struct HistorySelection: Equatable, Hashable {
     var zoom: DateInterval?
     var custom: DateInterval?
 
-    func query(at now: Date) -> HistoryQuery {
-        let dates = zoom ?? (range == .custom ? custom : nil) ?? range.interval(now: now)
+    func interval(at now: Date) -> DateInterval {
+        zoom ?? (range == .custom ? custom : nil) ?? range.interval(now: now)
+    }
+
+    func query(for dates: DateInterval) -> HistoryQuery {
         return HistoryQuery(interval: HistoryWindow(dates).interval, adapter: adapter, kind: kind,
                             focus: focus, network: network)
     }
@@ -35,6 +38,7 @@ final class ActivityState {
 
     struct Snapshot {
         var query: HistoryQuery
+        var displayEnd: Date
         var revision: Int
         var report: HistoryReport
     }
@@ -97,23 +101,28 @@ struct ActivityPage: View {
     private struct Request: Equatable {
         var key: ActivityState.Key
         var query: HistoryQuery
+        var displayEnd: Date
         var revision: Int
     }
 
     private var request: Request {
-        let query = state.selection.query(at: monitor.reportTime)
+        let dates = state.selection.interval(at: monitor.reportTime)
+        let query = state.selection.query(for: dates)
         let calendarStart: Date? = switch state.selection.range {
         case .today, .week, .thirtyDays, .month: query.interval.start
         default: nil
         }
         let key = ActivityState.Key(selection: state.selection, preview: monitor.preview,
                                     clearGeneration: monitor.clearGeneration, calendarStart: calendarStart)
-        return Request(key: key, query: query, revision: monitor.revision)
+        return Request(key: key, query: query, displayEnd: dates.end, revision: monitor.revision)
     }
 
     private var snapshot: ActivityState.Snapshot? { state.snapshots[request.key] }
     private var report: HistoryReport { snapshot?.report ?? .init() }
     private var interval: DateInterval { snapshot?.query.interval ?? request.query.interval }
+    private var timelineInterval: DateInterval {
+        DateInterval(start: interval.start, end: snapshot?.displayEnd ?? request.displayEnd)
+    }
     private var activeError: String? { failedRequest == request ? reportError : nil }
     private var loading: Bool { snapshot == nil && activeError == nil }
 
@@ -135,7 +144,8 @@ struct ActivityPage: View {
                 try await Task.sleep(for: .milliseconds(55))
                 let fetched = try await monitor.report(request.query)
                 try Task.checkCancellation()
-                state.remember(.init(query: request.query, revision: request.revision, report: fetched), for: request.key)
+                state.remember(.init(query: request.query, displayEnd: request.displayEnd, revision: request.revision,
+                                     report: fetched), for: request.key)
                 failedRequest = nil
             } catch is CancellationError {
                 return
@@ -302,7 +312,7 @@ struct ActivityPage: View {
                            message: "Try a different time range or interface.")
                     .frame(height: 213)
             } else if state.mode == .timeline {
-                TrafficChart(points: report.points, interval: interval,
+                TrafficChart(points: report.points, interval: timelineInterval,
                              bucketWidth: Double(snapshot?.query.bucketWidth ?? request.query.bucketWidth),
                              markers: monitor.preview ? [] : monitor.alerts,
                              select: { state.selection.zoom = $0 })

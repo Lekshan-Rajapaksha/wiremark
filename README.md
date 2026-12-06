@@ -57,9 +57,9 @@ On macOS 26 and later, key controls use Apple’s Liquid Glass. Earlier macOS ve
 
 | Mode | What to expect |
 | --- | --- |
-| **Automatic** | Adapts to AC power, battery, macOS Low Power Mode, and dashboard visibility. Live Monitor gets more frequent updates. |
+| **Automatic** | Adapts to AC power, battery, macOS Low Power Mode, and dashboard visibility. Live Monitor keeps sampling frequently when you switch apps and slows down when its window is covered. |
 | **Low impact** | Uses slower sampling even on AC power. |
-| **Battery Saver** | Reads device and router counters about once a minute in the background. App and endpoint collection runs only while Live Monitor is active. |
+| **Battery Saver** | Reads device and router counters about once a minute with the dashboard closed. App and endpoint collection runs only while Live Monitor is open. |
 
 Background writes are batched. Wiremark pauses sampling during sleep, skips many idle socket reads, and formats menu-bar rates only when the compact display is enabled. Slower samples still capture cumulative device bytes. Brief throughput spikes and short-lived connections can be missed at slower rates. Short CPU measurements and battery life vary with network activity, hardware, and system settings.
 
@@ -68,7 +68,7 @@ Background writes are batched. Wiremark pauses sampling during sleep, skips many
 - **Device usage** comes from the Mac’s 64-bit interface counters. The overall total combines Wi-Fi and Ethernet. Tunnel and loopback interfaces can be inspected separately. Device totals include local transfers and protocol overhead, so they can differ from an ISP bill.
 - **Router usage** uses a salted identifier derived from the configured gateway’s hardware address in the local neighbor cache. Wiremark stores the identifier. Optional Wi-Fi names require Location Services. Traffic without a reliable router assignment appears under **Unassigned**.
 - **Apps and endpoints** use one-shot snapshots from macOS `nettop`. App rows use the owning bundle’s icon, including for nested helpers. Standalone processes use a process symbol. Short connections, VPNs, and proxies can affect coverage. Endpoint hostname lookup is optional and uses the system’s reverse DNS resolver.
-- **Charts and history** use local one-minute buckets. When a counter sample spans multiple minutes, the app allocates bytes in proportion to elapsed time and preserves the total. Chart curves pass through the recorded values. SQLite history lives at `~/Library/Application Support/Wiremark/traffic.sqlite3` and defaults to 90 days of retention.
+- **Charts and history** use local one-minute buckets. When a counter sample spans multiple minutes, the app allocates bytes in proportion to elapsed time and preserves the total. Solid curves pass through recorded values. Dashed connections mark gaps in recording. SQLite history lives at `~/Library/Application Support/Wiremark/traffic.sqlite3` and defaults to 90 days of retention.
 - **Data stays on the Mac.** Wiremark has no account or telemetry and does not inspect packet payloads.
 
 ## Build from source

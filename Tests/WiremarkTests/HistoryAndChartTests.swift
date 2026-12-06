@@ -93,4 +93,45 @@ final class HistoryAndChartTests: XCTestCase {
         XCTAssertEqual(TrafficCurve.inspectedPoint(in: recorded, at: start.addingTimeInterval(58), width: 60, live: false), points[0])
         XCTAssertEqual(TrafficCurve.inspectedPoint(in: recorded, at: start.addingTimeInterval(58), width: 60, live: true), points[1])
     }
+
+    func testMeasuredBackgroundIntervalConnectsToFasterLiveSamples() {
+        let start = Date(timeIntervalSince1970: 1_770_000_000)
+        let points = [
+            Point(time: start, bytes: Bytes(down: 4)),
+            Point(time: start.addingTimeInterval(45), bytes: Bytes(down: 7), measuredDuration: 45),
+            Point(time: start.addingTimeInterval(47), bytes: Bytes(down: 8), measuredDuration: 2),
+            Point(time: start.addingTimeInterval(49), bytes: .init(), observed: false),
+            Point(time: start.addingTimeInterval(51), bytes: Bytes(down: 9), measuredDuration: 2)
+        ]
+        XCTAssertEqual(TrafficCurve.runs(points, maximumGap: 16).map(\.count), [3, 1])
+    }
+
+    func testHistoryPlotEndsAtCurrentTimeOrEndOfLastObservedBucket() {
+        let start = Date(timeIntervalSince1970: 1_770_000_000)
+        let end = start.addingTimeInterval(625)
+        let selection = HistorySelection(range: .tenMinutes)
+        let dates = selection.interval(at: end)
+        let window = selection.query(for: dates).interval
+        let plot = DateInterval(start: window.start, end: dates.end)
+        let current = Point(time: start.addingTimeInterval(600), bytes: Bytes(down: 28, up: 12))
+        let older = Point(time: start.addingTimeInterval(480), bytes: Bytes(down: 52, up: 61))
+
+        XCTAssertEqual(dates.duration, 600)
+        XCTAssertGreaterThan(window.end, plot.end)
+        let currentLine = TrafficCurve.plottedPoints(for: [current], in: plot, bucketWidth: 60)
+        XCTAssertEqual(currentLine.map(\.time), [current.time, end])
+        XCTAssertEqual(currentLine.map(\.bytes), [current.bytes, current.bytes])
+        let olderLine = TrafficCurve.plottedPoints(for: [older], in: plot, bucketWidth: 60)
+        XCTAssertEqual(olderLine.map(\.time), [older.time, older.time.addingTimeInterval(60)])
+    }
+
+    func testIsolatedLiveSampleDrawsItsMeasuredIntervalWithoutExtendingOutsidePlot() {
+        let start = Date(timeIntervalSince1970: 1_770_000_000)
+        let point = Point(time: start.addingTimeInterval(12), bytes: Bytes(down: 34), measuredDuration: 30)
+        let visible = DateInterval(start: start, duration: 30)
+        let line = TrafficCurve.plottedPoints(for: [point], in: visible, bucketWidth: nil)
+
+        XCTAssertEqual(line.map(\.time), [start, point.time])
+        XCTAssertEqual(line.map(\.bytes), [point.bytes, point.bytes])
+    }
 }

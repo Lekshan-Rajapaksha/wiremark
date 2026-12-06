@@ -28,8 +28,8 @@ struct TrafficChart: View {
                 .accessibilityHidden(true)
 
                 ZStack {
-                    PlotCanvas(points: observed, interval: interval, high: high,
-                               markers: markers.map(\.time), gap: bucketWidth * 1.8)
+                    PlotCanvas(points: points, interval: interval, high: high, markers: markers.map(\.time),
+                               gap: bucketWidth * 1.8, measuredBucketWidth: isRate || daily ? nil : bucketWidth)
                         .equatable()
                     PlotInteraction(points: observed, interval: interval, high: high,
                                     bucketWidth: bucketWidth, isRate: isRate, daily: daily, select: select)
@@ -124,6 +124,7 @@ private struct PlotCanvas: View, Equatable {
     var high: Double
     var markers: [Date]
     var gap: Double
+    var measuredBucketWidth: Double?
 
     var body: some View {
         Canvas { context, size in
@@ -140,7 +141,9 @@ private struct PlotCanvas: View, Equatable {
                                style: StrokeStyle(lineWidth: 1, dash: index == 4 ? [] : [3, 5]))
             }
 
-            let runs = TrafficCurve.runs(points, maximumGap: gap)
+            let runs = TrafficCurve.runs(points, maximumGap: gap).map {
+                TrafficCurve.plottedPoints(for: $0, in: interval, bucketWidth: measuredBucketWidth)
+            }
             draw(runs, using: \.up, color: Ink.amber, in: context, size: size)
             draw(runs, using: \.down, color: Ink.mint, in: context, size: size)
 
@@ -164,8 +167,20 @@ private struct PlotCanvas: View, Equatable {
             CGPoint(x: PlotScale.x(for: sample.x, duration: interval.duration, width: size.width),
                     y: PlotScale.y(for: sample.y, high: high, size: size))
         }
+        func sample(_ point: Point) -> CurveSample {
+            CurveSample(x: point.time.timeIntervalSince(interval.start), y: Double(point.bytes[keyPath: key]))
+        }
+        let bridges = Path { path in
+            for (earlier, later) in zip(runs, runs.dropFirst()) {
+                guard let end = earlier.last, let start = later.first, end.time < start.time else { continue }
+                path.move(to: plot(sample(end)))
+                path.addLine(to: plot(sample(start)))
+            }
+        }
+        context.stroke(bridges, with: .color(color.opacity(0.6)),
+                       style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [3, 4]))
         for run in runs {
-            let samples = run.map { CurveSample(x: $0.time.timeIntervalSince(interval.start), y: Double($0.bytes[keyPath: key])) }
+            let samples = run.map(sample)
             guard let first = samples.first, let last = samples.last else { continue }
             let start = plot(first)
             if samples.count == 1 {
@@ -254,7 +269,7 @@ private struct PlotInteraction: View {
                                 let start = PlotScale.date(at: drag.lowerBound, in: interval, width: size.width)
                                 let end = PlotScale.date(at: drag.upperBound, in: interval, width: size.width)
                                 guard end.timeIntervalSince(start) >= 60 else { return }
-                                select(HistoryWindow(DateInterval(start: start, end: end)).interval)
+                                select(DateInterval(start: start, end: end))
                             }
                     )
             }

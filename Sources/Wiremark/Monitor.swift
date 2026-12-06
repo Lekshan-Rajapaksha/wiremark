@@ -132,6 +132,7 @@ final class Monitor {
     @ObservationIgnored private var sleeping = false
     @ObservationIgnored private var shownPage: Page?
     @ObservationIgnored private var foreground = false
+    @ObservationIgnored private var samplingView = SamplingView.background
     @ObservationIgnored private var lowPower = false
     @ObservationIgnored private var cadence = SamplingPolicy(interfaceSeconds: 24, socketSeconds: 72, flushSeconds: 144)
     @ObservationIgnored private var lastActiveTraffic = Date()
@@ -162,9 +163,11 @@ final class Monitor {
     }
 
     private func updateVisibility() {
-        foreground = shownPage != nil && NSApp.isActive && NSApp.windows.contains { window in
+        let dashboardVisible = shownPage != nil && !NSApp.isHidden && NSApp.windows.contains { window in
             window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
         }
+        foreground = dashboardVisible && NSApp.isActive
+        samplingView = SamplingView(liveOpen: shownPage == .live, dashboardVisible: dashboardVisible, appActive: NSApp.isActive)
     }
 
     var budgetBytes: Int64 { convert(budgetGB, scale: 1_000_000_000) }
@@ -267,10 +270,8 @@ final class Monitor {
             timer = nil
             return
         }
-        let live = foreground && shownPage == .live
-        let view: SamplingView = live ? .live : (foreground ? .dashboard : .background)
         let idle = Date.now.timeIntervalSince(lastActiveTraffic) > 90
-        let policy = SamplingPolicy.choose(mode: energyMode, view: view, onBattery: onBattery,
+        let policy = SamplingPolicy.choose(mode: energyMode, view: samplingView, onBattery: onBattery,
                                            lowPower: lowPower, quiet: idle)
         let previousSockets = cadence.socketSeconds
         cadence = policy
@@ -284,19 +285,21 @@ final class Monitor {
             } else if previousSockets == nil || socketStatus == .deferred {
                 socketStatus = .starting
                 startSockets(at: .now)
-            } else if live && previousSockets != policy.socketSeconds {
+            } else if samplingView.isLive && previousSockets != policy.socketSeconds {
                 startSockets(at: .now)
             }
         }
 
         guard timer == nil || sampleInterval != policy.interfaceSeconds else { return }
         let interval = policy.interfaceSeconds
+        let nextSample = policy.nextInterfaceSample(at: .now, keeping: timer?.fireDate)
         sampleInterval = interval
         timer?.invalidate()
         let newTimer = Timer(timeInterval: Double(interval), repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        newTimer.tolerance = Double(interval) * (live ? 0.1 : 0.25)
+        newTimer.fireDate = nextSample
+        newTimer.tolerance = Double(interval) * (samplingView == .live ? 0.1 : 0.25)
         RunLoop.main.add(newTimer, forMode: .common)
         timer = newTimer
     }
@@ -507,7 +510,8 @@ final class Monitor {
               let socketSeconds = cadence.socketSeconds, socketRead == nil, now >= socketRetry else { return }
         let elapsed = now.timeIntervalSince(lastSocketRequest)
         guard elapsed + 0.15 >= Double(socketSeconds) else { return }
-        if !foreground && now.timeIntervalSince(lastDetailActivity) > 90 && elapsed < Double(max(300, socketSeconds)) {
+        if samplingView == .background && now.timeIntervalSince(lastDetailActivity) > 90 &&
+            elapsed < Double(max(300, socketSeconds)) {
             return
         }
         let generation = UUID()
@@ -579,15 +583,13 @@ final class Monitor {
             resetSampling()
             if recordDetails && cadence.socketSeconds != nil { socketStatus = .starting }
         }
-        previousTime = now
-        previousInterval = sampleInterval
         if let readings = sampler.read(now: now) {
+            previousTime = now
+            previousInterval = sampleInterval
             if interfaceStatus != .active { interfaceStatus = .active }
             updateInterfaces(readings, now: now, elapsed: gap ? nil : elapsed)
         } else {
             if interfaceStatus != .unavailable { interfaceStatus = .unavailable }
-            previousInterfaces.removeAll()
-            breakBeforeFrame = true
             menuRates = nil
             latestDeviceRate = nil
         }
@@ -732,7 +734,7 @@ final class Monitor {
         } == true
         append(LiveFrame(time: now, adapters: rates, total: rate,
                          apps: hasDetail ? appRates : [:], detail: hasDetail ? socketRates : [:],
-                         breakBefore: breakBeforeFrame, socketsObserved: hasDetail))
+                         breakBefore: breakBeforeFrame, socketsObserved: hasDetail, measuredDuration: elapsed))
         breakBeforeFrame = false
     }
 

@@ -15,6 +15,8 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) { Monitor.shared.presentationChanged() }
     func applicationDidResignActive(_ notification: Notification) { Monitor.shared.presentationChanged() }
+    func applicationDidHide(_ notification: Notification) { Monitor.shared.presentationChanged() }
+    func applicationDidUnhide(_ notification: Notification) { Monitor.shared.presentationChanged() }
 
     @objc nonisolated private func presentationChanged(_ notification: Notification) {
         Task { @MainActor in Monitor.shared.presentationChanged() }

@@ -99,6 +99,7 @@ struct Point: Identifiable, Equatable, Sendable {
     var bytes: Bytes
     var observed = true
     var breakBefore = false
+    var measuredDuration: TimeInterval? = nil
 }
 
 struct LiveFrame: Sendable {
@@ -109,6 +110,7 @@ struct LiveFrame: Sendable {
     var detail: [SeriesKey: Bytes]
     var breakBefore = false
     var socketsObserved = true
+    var measuredDuration: TimeInterval? = nil
 }
 
 enum HistoryRange: String, CaseIterable, Identifiable {

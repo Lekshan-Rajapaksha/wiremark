@@ -63,9 +63,8 @@ struct LivePage: View {
     }
 
     private var available: Bool {
-        if monitor.preview { return true }
-        if monitor.paused || monitor.latest == nil { return false }
-        return focus == nil ? monitor.interfaceStatus == .active : monitor.latest?.socketsObserved == true
+        guard !monitor.paused || monitor.preview, let latest = monitor.latest else { return false }
+        return isObserved(latest) && (monitor.preview || focus != nil || monitor.interfaceStatus == .active)
     }
 
     private var summary: some View {
@@ -83,8 +82,9 @@ struct LivePage: View {
     private var chart: some View {
         let end = monitor.latest?.time ?? .now
         let start = end.addingTimeInterval(-Double(window.rawValue))
-        let points = monitor.frames.filter { $0.time >= start && (focus == nil || $0.socketsObserved) }.map {
-            Point(time: $0.time, bytes: traffic($0), breakBefore: $0.breakBefore)
+        let points = monitor.frames.filter { $0.time >= start }.map {
+            Point(time: $0.time, bytes: traffic($0), observed: isObserved($0), breakBefore: $0.breakBefore,
+                  measuredDuration: focus == nil ? $0.measuredDuration : nil)
         }
         return VStack(alignment: .leading, spacing: 15) {
             HStack(alignment: .top) {
@@ -92,7 +92,7 @@ struct LivePage: View {
                 Spacer()
                 TrafficLegend()
             }
-            if points.isEmpty {
+            if !points.contains(where: \.observed) {
                 EmptyState(icon: "waveform.path", title: monitor.paused ? "Monitoring is paused" : "Waiting for samples",
                            message: "Live download and upload rates will appear here.")
                     .frame(height: 215)
@@ -158,7 +158,7 @@ struct LivePage: View {
         case .off: return "Enable app and endpoint recording in Settings to track processes."
         case .unavailable: return "macOS socket counters are currently unavailable."
         case .paused: return "Resume monitoring to see active processes."
-        case .deferred: return "Battery Saver collects process details here when this window is active."
+        case .deferred: return "Battery Saver collects process details while Live Monitor is open."
         default: return "Observed process activity will appear here as connections transfer data."
         }
     }
@@ -180,6 +180,11 @@ struct LivePage: View {
         }
         let rows = sum.map { TrafficRow(name: $0.key, bytes: $0.value.rate(over: Double(recent.count))) }
         return RowSort.total.rows(rows)
+    }
+
+    private func isObserved(_ frame: LiveFrame) -> Bool {
+        if focus != nil { return frame.socketsObserved }
+        return adapter.map { frame.adapters[$0] != nil } ?? true
     }
 
     private func traffic(_ frame: LiveFrame) -> Bytes {

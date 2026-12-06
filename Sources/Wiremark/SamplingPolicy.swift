@@ -8,8 +8,18 @@ enum EnergyMode: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
-enum SamplingView {
-    case live, dashboard, background
+enum SamplingView: Equatable {
+    case live, liveCovered, dashboard, background
+
+    init(liveOpen: Bool, dashboardVisible: Bool, appActive: Bool) {
+        if liveOpen {
+            self = dashboardVisible ? .live : .liveCovered
+        } else {
+            self = dashboardVisible && appActive ? .dashboard : .background
+        }
+    }
+
+    var isLive: Bool { self == .live || self == .liveCovered }
 }
 
 struct SamplingPolicy: Equatable {
@@ -22,6 +32,7 @@ struct SamplingPolicy: Equatable {
         if mode == .batterySaver {
             switch view {
             case .live: return Self(interfaceSeconds: 5, socketSeconds: 15, flushSeconds: 30)
+            case .liveCovered: return Self(interfaceSeconds: 10, socketSeconds: 30, flushSeconds: 90)
             case .dashboard: return Self(interfaceSeconds: 15, socketSeconds: nil, flushSeconds: 45)
             case .background: return Self(interfaceSeconds: 60, socketSeconds: nil, flushSeconds: 300)
             }
@@ -32,6 +43,9 @@ struct SamplingPolicy: Equatable {
         case .live:
             let seconds = conserving ? 3 : (onBattery ? 2 : 1)
             return Self(interfaceSeconds: seconds, socketSeconds: seconds, flushSeconds: 15)
+        case .liveCovered:
+            let seconds = conserving ? 8 : (onBattery ? 5 : 3)
+            return Self(interfaceSeconds: seconds, socketSeconds: seconds * 2, flushSeconds: 60)
         case .dashboard:
             if conserving { return Self(interfaceSeconds: 12, socketSeconds: 36, flushSeconds: 36) }
             if onBattery { return Self(interfaceSeconds: 8, socketSeconds: 24, flushSeconds: 24) }
@@ -41,6 +55,12 @@ struct SamplingPolicy: Equatable {
             if onBattery { return Self(interfaceSeconds: quiet ? 60 : 30, socketSeconds: quiet ? 240 : 120, flushSeconds: 180) }
             return Self(interfaceSeconds: quiet ? 48 : 24, socketSeconds: quiet ? 192 : 72, flushSeconds: 144)
         }
+    }
+
+    func nextInterfaceSample(at now: Date, keeping scheduled: Date?) -> Date {
+        let next = now.addingTimeInterval(Double(interfaceSeconds))
+        guard let scheduled, scheduled > now else { return next }
+        return min(next, scheduled)
     }
 
     static func isDiscontinuity(elapsed: Double, previousSeconds: Int, currentSeconds: Int) -> Bool {

@@ -16,16 +16,40 @@ enum TrafficCurve {
     static func runs(_ points: [Point], maximumGap: Double) -> [[Point]] {
         var runs: [[Point]] = []
         var run: [Point] = []
-        for point in points where point.observed {
-            if let previous = run.last,
-               point.breakBefore || point.time.timeIntervalSince(previous.time) > maximumGap {
+        var missing = false
+        for point in points {
+            guard point.observed else {
+                missing = true
+                continue
+            }
+            let coveredGap = max(maximumGap, point.measuredDuration ?? 0)
+            if let previous = run.last, missing || point.breakBefore ||
+                point.time.timeIntervalSince(previous.time) > coveredGap + 0.001 {
                 runs.append(run)
                 run = []
             }
             run.append(point)
+            missing = false
         }
         if !run.isEmpty { runs.append(run) }
         return runs
+    }
+
+    static func plottedPoints(for run: [Point], in interval: DateInterval, bucketWidth: Double?) -> [Point] {
+        guard let first = run.first, var last = run.last else { return run }
+        if let bucketWidth {
+            let end = min(interval.end, last.time.addingTimeInterval(bucketWidth))
+            guard end > last.time else { return run }
+            last.time = end
+            return run + [last]
+        }
+        // A single live rate is the average over its measured interval.
+        if run.count == 1, let duration = first.measuredDuration {
+            var start = first
+            start.time = max(interval.start, first.time.addingTimeInterval(-duration))
+            if start.time < first.time { return [start, first] }
+        }
+        return run
     }
 
     // A shared tangent keeps adjacent spans smooth. Its magnitude is limited to

@@ -30,6 +30,40 @@ final class SamplingPolicyTests: XCTestCase {
         XCTAssertEqual(live.socketSeconds, 15)
     }
 
+    func testLiveMonitorKeepsItsCadenceWhenAnotherAppTakesFocus() {
+        XCTAssertEqual(SamplingView(liveOpen: true, dashboardVisible: true, appActive: true), .live)
+        XCTAssertEqual(SamplingView(liveOpen: true, dashboardVisible: true, appActive: false), .live)
+        XCTAssertEqual(SamplingView(liveOpen: true, dashboardVisible: false, appActive: false), .liveCovered)
+        XCTAssertEqual(SamplingView(liveOpen: false, dashboardVisible: true, appActive: true), .dashboard)
+        XCTAssertEqual(SamplingView(liveOpen: false, dashboardVisible: false, appActive: false), .background)
+    }
+
+    func testCoveredLiveMonitorUsesAMiddleCadenceAndContinuesSocketSampling() {
+        for mode in EnergyMode.allCases {
+            let visible = SamplingPolicy.choose(mode: mode, view: .live, onBattery: true,
+                                                lowPower: false, quiet: true)
+            let covered = SamplingPolicy.choose(mode: mode, view: .liveCovered, onBattery: true,
+                                                lowPower: false, quiet: true)
+            let closed = SamplingPolicy.choose(mode: mode, view: .background, onBattery: true,
+                                               lowPower: false, quiet: true)
+            XCTAssertGreaterThan(covered.interfaceSeconds, visible.interfaceSeconds)
+            XCTAssertLessThan(covered.interfaceSeconds, closed.interfaceSeconds)
+            XCTAssertLessThan(covered.flushSeconds, closed.flushSeconds)
+            XCTAssertNotNil(covered.socketSeconds)
+        }
+    }
+
+    func testSwitchingAppsDoesNotDelayScheduledSample() {
+        let now = Date(timeIntervalSince1970: 1_770_000_000)
+        let quick = SamplingPolicy(interfaceSeconds: 2, socketSeconds: 2, flushSeconds: 15)
+        let covered = SamplingPolicy(interfaceSeconds: 5, socketSeconds: 10, flushSeconds: 60)
+        let scheduled = now.addingTimeInterval(1)
+
+        XCTAssertEqual(covered.nextInterfaceSample(at: now, keeping: scheduled), scheduled)
+        XCTAssertEqual(quick.nextInterfaceSample(at: now, keeping: now.addingTimeInterval(5)), now.addingTimeInterval(2))
+        XCTAssertEqual(quick.nextInterfaceSample(at: now, keeping: now), now.addingTimeInterval(2))
+    }
+
     func testLongIntervalsAreNotTreatedAsSleepGaps() {
         XCTAssertFalse(SamplingPolicy.isDiscontinuity(elapsed: 70, previousSeconds: 60, currentSeconds: 60))
         XCTAssertFalse(SamplingPolicy.isDiscontinuity(elapsed: 64, previousSeconds: 60, currentSeconds: 2))
