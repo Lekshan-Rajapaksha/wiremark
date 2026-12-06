@@ -1,5 +1,9 @@
 #include "NetworkCounters.h"
+#include <arpa/inet.h>
+#include <net/if_dl.h>
 #include <net/route.h>
+#include <netinet/in.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -10,6 +14,33 @@ struct route_header {
     uint8_t version;
     uint8_t type;
 };
+
+static const unsigned char *socket_address_end(const unsigned char *address, const unsigned char *end) {
+    if (end - address < 2) return NULL;
+    size_t padded = address[0] == 0 ? sizeof(uint32_t) :
+        (address[0] + sizeof(uint32_t) - 1) & ~(sizeof(uint32_t) - 1);
+    return padded <= (size_t)(end - address) ? address + padded : NULL;
+}
+
+static int read_interface_name(const struct if_msghdr2 *message, const struct route_header *header,
+                               char name[IF_NAMESIZE]) {
+    if ((message->ifm_addrs & RTA_IFP) == 0) return 0;
+    const unsigned char *address = (const unsigned char *)header + sizeof(*message);
+    const unsigned char *end = (const unsigned char *)header + message->ifm_msglen;
+    for (unsigned int bit = 1; bit < RTA_IFP; bit <<= 1) {
+        if ((message->ifm_addrs & bit) == 0) continue;
+        address = socket_address_end(address, end);
+        if (address == NULL) return 0;
+    }
+
+    const size_t offset = offsetof(struct sockaddr_dl, sdl_data);
+    if (end - address < offset || address[0] < offset || address[0] > end - address || address[1] != AF_LINK) return 0;
+    size_t length = address[offsetof(struct sockaddr_dl, sdl_nlen)];
+    if (length == 0 || length >= IF_NAMESIZE || length > address[0] - offset) return 0;
+    memcpy(name, address + offset, length);
+    name[length] = '\0';
+    return 1;
+}
 
 int WMReadInterfaces(WMInterfaceCounter *counters, size_t capacity) {
     int mib[] = {CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0};
@@ -39,7 +70,8 @@ int WMReadInterfaces(WMInterfaceCounter *counters, size_t capacity) {
         struct if_msghdr2 message;
         memcpy(&message, header, sizeof(message));
         WMInterfaceCounter counter = {0};
-        if (if_indextoname(message.ifm_index, counter.name) == NULL) continue;
+        if (!read_interface_name(&message, header, counter.name) &&
+            if_indextoname(message.ifm_index, counter.name) == NULL) continue;
         counter.index = message.ifm_index;
         counter.received = message.ifm_data.ifi_ibytes;
         counter.sent = message.ifm_data.ifi_obytes;
@@ -49,17 +81,6 @@ int WMReadInterfaces(WMInterfaceCounter *counters, size_t capacity) {
 
     free(buffer);
     return (int)count;
-}
-
-#include <arpa/inet.h>
-#include <net/if_dl.h>
-#include <netinet/in.h>
-#include <stddef.h>
-
-static const unsigned char *socket_address_end(const unsigned char *address, const unsigned char *end) {
-    if (end - address < 2 || address[0] < 2) return NULL;
-    size_t padded = (address[0] + sizeof(uint32_t) - 1) & ~(sizeof(uint32_t) - 1);
-    return padded <= (size_t)(end - address) ? address + padded : NULL;
 }
 
 int WMReadGatewayHardwareAddress(const char *interface_name, const char *address, uint8_t output[6]) {

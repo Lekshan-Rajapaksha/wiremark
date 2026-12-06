@@ -65,7 +65,7 @@ struct LivePage: View {
     private var available: Bool {
         if monitor.preview { return true }
         if monitor.paused || monitor.latest == nil { return false }
-        return focus == nil ? monitor.interfaceStatus == .active : monitor.socketStatus == .active
+        return focus == nil ? monitor.interfaceStatus == .active : monitor.latest?.socketsObserved == true
     }
 
     private var summary: some View {
@@ -83,7 +83,9 @@ struct LivePage: View {
     private var chart: some View {
         let end = monitor.latest?.time ?? .now
         let start = end.addingTimeInterval(-Double(window.rawValue))
-        let points = monitor.frames.lazy.filter { $0.time >= start }.map { Point(time: $0.time, bytes: traffic($0), breakBefore: $0.breakBefore) }
+        let points = monitor.frames.filter { $0.time >= start && (focus == nil || $0.socketsObserved) }.map {
+            Point(time: $0.time, bytes: traffic($0), breakBefore: $0.breakBefore)
+        }
         return VStack(alignment: .leading, spacing: 15) {
             HStack(alignment: .top) {
                 PanelHeading(title: "Throughput", subtitle: focus.map { "Socket activity for \($0)" } ?? (monitor.sampleInterval == 1 ? "Sampled every second" : "Sampled about every \(monitor.sampleInterval) seconds"))
@@ -95,7 +97,7 @@ struct LivePage: View {
                            message: "Live download and upload rates will appear here.")
                     .frame(height: 215)
             } else {
-                TrafficChart(points: Array(points), interval: DateInterval(start: start, end: end),
+                TrafficChart(points: points, interval: DateInterval(start: start, end: end),
                              isRate: true, bucketWidth: Double(max(9, monitor.sampleInterval)))
                     .frame(height: 226)
             }
@@ -155,13 +157,16 @@ struct LivePage: View {
         case .off: return "Enable app and endpoint recording in Settings to track processes."
         case .unavailable: return "macOS socket counters are currently unavailable."
         case .paused: return "Resume monitoring to see active processes."
+        case .deferred: return "Battery Saver collects process details here when this window is active."
         default: return "Observed process activity will appear here as connections transfer data."
         }
     }
 
     private var applications: [TrafficRow] {
         guard !monitor.paused || monitor.preview, let newest = monitor.latest?.time else { return [] }
-        let recent = monitor.frames.suffix(8).filter { newest.timeIntervalSince($0.time) < Double(max(5, monitor.sampleInterval * 2)) }
+        let recent = monitor.frames.suffix(8).filter {
+            $0.socketsObserved && newest.timeIntervalSince($0.time) < Double(max(5, monitor.sampleInterval * 2))
+        }
         var sum: [String: Bytes] = [:]
         for frame in recent {
             if let adapter {

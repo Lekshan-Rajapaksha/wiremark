@@ -9,7 +9,7 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
         workspace.addObserver(self, selector: #selector(wake), name: NSWorkspace.didWakeNotification, object: nil)
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(presentationChanged), name: NSWindow.didChangeOcclusionStateNotification, object: nil)
-        center.addObserver(self, selector: #selector(presentationChanged), name: .NSProcessInfoPowerStateDidChange, object: nil)
+        center.addObserver(self, selector: #selector(powerSettingsChanged), name: .NSProcessInfoPowerStateDidChange, object: nil)
         Monitor.shared.start()
     }
 
@@ -18,6 +18,9 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
 
     @objc nonisolated private func presentationChanged(_ notification: Notification) {
         Task { @MainActor in Monitor.shared.presentationChanged() }
+    }
+    @objc nonisolated private func powerSettingsChanged(_ notification: Notification) {
+        Task { @MainActor in Monitor.shared.powerSettingsChanged() }
     }
     @objc nonisolated private func sleep(_ notification: Notification) {
         Task { @MainActor in Monitor.shared.sleep() }

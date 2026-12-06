@@ -14,8 +14,8 @@ final class Monitor {
     private(set) var activeNetworkIDs: [String] = []
     private(set) var menuRates: CompactMenuRates?
     private(set) var latestDeviceRate: Bytes?
-    private(set) var sampleInterval: Int = 8
-    private(set) var socketInterval: Int = 12
+    private(set) var sampleInterval: Int = 24
+    private(set) var onBattery = false
     var enableWiFiNames: Bool {
         didSet {
             defaults.set(enableWiFiNames, forKey: "enableWiFiNames")
@@ -55,7 +55,7 @@ final class Monitor {
                 disconnectSockets()
                 if !paused && !preview { socketStatus = .off }
             } else if !paused && !preview && started {
-                socketStatus = .starting
+                socketStatus = cadence.socketSeconds == nil ? .deferred : .starting
                 startSockets(at: .now)
             }
         }
@@ -68,12 +68,6 @@ final class Monitor {
         }
     }
 
-    enum EnergyMode: String, CaseIterable, Identifiable {
-        case automatic = "Automatic"
-        case lowImpact = "Low impact"
-        var id: Self { self }
-    }
-
     struct CompactMenuRates: Equatable {
         var download: String
         var upload: String
@@ -84,7 +78,7 @@ final class Monitor {
     }
 
     enum SourceStatus: Equatable {
-        case starting, active, unavailable, paused, off, preview
+        case starting, active, unavailable, paused, off, deferred, preview
         var label: String {
             switch self {
             case .starting: "Starting"
@@ -92,6 +86,7 @@ final class Monitor {
             case .unavailable: "Unavailable"
             case .paused: "Paused"
             case .off: "Off"
+            case .deferred: "Live Monitor only"
             case .preview: "Preview data"
             }
         }
@@ -112,6 +107,7 @@ final class Monitor {
     @ObservationIgnored private var sampler = InterfaceSampler()
     @ObservationIgnored private var previousInterfaces: [String: InterfaceReading] = [:]
     @ObservationIgnored private var previousTime: Date?
+    @ObservationIgnored private var previousInterval = 24
     @ObservationIgnored private var breakBeforeFrame = false
     @ObservationIgnored private var socketRead: NetTopRead?
     @ObservationIgnored private var socketGeneration = UUID()
@@ -120,7 +116,9 @@ final class Monitor {
     @ObservationIgnored private var appRates: [String: Bytes] = [:]
     @ObservationIgnored private var activeProcessIDs: [String: Int32] = [:]
     @ObservationIgnored private var latestSocketSample: Date?
+    @ObservationIgnored private var lastMeasuredSocketSample: Date?
     @ObservationIgnored private var socketRetry = Date.distantPast
+    @ObservationIgnored private var lastDetailActivity = Date.distantPast
     @ObservationIgnored private var lastSocketRequest = Date.distantPast
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var pending: [RecordID: RecordedTraffic] = [:]
@@ -133,7 +131,16 @@ final class Monitor {
     @ObservationIgnored private var started = false
     @ObservationIgnored private var sleeping = false
     @ObservationIgnored private var shownPage: Page?
+    @ObservationIgnored private var foreground = false
+    @ObservationIgnored private var lowPower = false
+    @ObservationIgnored private var cadence = SamplingPolicy(interfaceSeconds: 24, socketSeconds: 72, flushSeconds: 144)
     @ObservationIgnored private var lastActiveTraffic = Date()
+    @ObservationIgnored private var latestPublishedMenuRate: Bytes?
+    @ObservationIgnored private lazy var powerSource = PowerSourceObserver { [weak self] onBattery in
+        guard let self, self.onBattery != onBattery else { return }
+        self.onBattery = onBattery
+        self.updateCadence()
+    }
     @ObservationIgnored private var currentMonthUsage: Int64 = 0
     @ObservationIgnored private var networkNamesLoaded = false
     @ObservationIgnored private lazy var networkSource = NetworkIdentitySource(defaults: defaults) { [weak self] links in
@@ -154,11 +161,12 @@ final class Monitor {
         return networks.first { $0.id == id }?.title ?? "Network · " + String(id.suffix(4)).uppercased()
     }
 
-    private var foreground: Bool {
-        shownPage != nil && NSApp.isActive && NSApp.windows.contains { window in
+    private func updateVisibility() {
+        foreground = shownPage != nil && NSApp.isActive && NSApp.windows.contains { window in
             window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
         }
     }
+
     var budgetBytes: Int64 { convert(budgetGB, scale: 1_000_000_000) }
     private var rules: RuleOptions {
         RuleOptions(budget: budgetBytes, warningPercent: warningPercent, spike: spikeAlerts,
@@ -188,6 +196,9 @@ final class Monitor {
     func start() {
         guard !started else { return }
         started = true
+        onBattery = powerSource.start()
+        lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        updateVisibility()
         _ = networkSource
         if ProcessInfo.processInfo.arguments.contains("--preview") {
             setPreview(true)
@@ -201,6 +212,7 @@ final class Monitor {
     func showPage(_ page: Page?) {
         let oldPage = shownPage
         shownPage = page
+        updateVisibility()
         updateCadence()
         if foreground && !preview && oldPage != page,
            oldPage == nil || page == .overview && Date.now.timeIntervalSince(lastDashboardRefresh) > 10 {
@@ -210,10 +222,16 @@ final class Monitor {
 
     func presentationChanged() {
         guard started else { return }
+        updateVisibility()
         updateCadence()
         if foreground && !preview && Date.now.timeIntervalSince(lastSave) >= 15 {
             requestSave(showDashboard: true)
         }
+    }
+
+    func powerSettingsChanged() {
+        lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        updateCadence()
     }
 
     func sleep() {
@@ -244,31 +262,41 @@ final class Monitor {
     }
 
     private func updateCadence() {
-        guard started, !sleeping, !paused || preview else {
+        guard started, !sleeping, (!paused || preview), !preview || foreground else {
             timer?.invalidate()
             timer = nil
             return
         }
-        let low = energyMode == .lowImpact || ProcessInfo.processInfo.isLowPowerModeEnabled
-        let visible = foreground
-        let live = visible && shownPage == .live
-        let idle = Date.now.timeIntervalSince(lastActiveTraffic) > 60
-        let interval: Int
-        if live { interval = low ? 3 : 1 }
-        else if visible { interval = low ? 6 : 3 }
-        else { interval = low || idle ? 15 : 8 }
-        let detailInterval = live ? interval : (visible ? max(6, interval * 2) : max(12, interval * 2))
-        if socketInterval != detailInterval {
-            socketInterval = detailInterval
-            if live { startSockets(at: .now) }
+        let live = foreground && shownPage == .live
+        let view: SamplingView = live ? .live : (foreground ? .dashboard : .background)
+        let idle = Date.now.timeIntervalSince(lastActiveTraffic) > 90
+        let policy = SamplingPolicy.choose(mode: energyMode, view: view, onBattery: onBattery,
+                                           lowPower: lowPower, quiet: idle)
+        let previousSockets = cadence.socketSeconds
+        cadence = policy
+
+        if !preview && recordDetails {
+            if policy.socketSeconds == nil {
+                if socketStatus != .deferred {
+                    disconnectSockets()
+                    socketStatus = .deferred
+                }
+            } else if previousSockets == nil || socketStatus == .deferred {
+                socketStatus = .starting
+                startSockets(at: .now)
+            } else if live && previousSockets != policy.socketSeconds {
+                startSockets(at: .now)
+            }
         }
-        guard timer == nil || sampleInterval != interval else { return }
+
+        guard timer == nil || sampleInterval != policy.interfaceSeconds else { return }
+        let interval = policy.interfaceSeconds
         sampleInterval = interval
         timer?.invalidate()
         let newTimer = Timer(timeInterval: Double(interval), repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        newTimer.tolerance = Double(interval) * 0.2
+        newTimer.tolerance = Double(interval) * (live ? 0.1 : 0.25)
         RunLoop.main.add(newTimer, forMode: .common)
         timer = newTimer
     }
@@ -438,6 +466,7 @@ final class Monitor {
 
     func finish() async {
         started = false
+        powerSource.stop()
         networkSource.stop()
         timer?.invalidate()
         timer = nil
@@ -469,13 +498,18 @@ final class Monitor {
         activeProcessIDs.removeAll()
         socketDiffer = SocketDiffer()
         latestSocketSample = nil
+        lastMeasuredSocketSample = nil
         lastSocketRequest = .distantPast
     }
 
     private func startSockets(at now: Date) {
         guard started, !sleeping, !paused, !preview, recordDetails,
-              socketRead == nil, now >= socketRetry,
-              now.timeIntervalSince(lastSocketRequest) + 0.15 >= Double(socketInterval) else { return }
+              let socketSeconds = cadence.socketSeconds, socketRead == nil, now >= socketRetry else { return }
+        let elapsed = now.timeIntervalSince(lastSocketRequest)
+        guard elapsed + 0.15 >= Double(socketSeconds) else { return }
+        if !foreground && now.timeIntervalSince(lastDetailActivity) > 90 && elapsed < Double(max(300, socketSeconds)) {
+            return
+        }
         let generation = UUID()
         socketGeneration = generation
         lastSocketRequest = now
@@ -506,6 +540,7 @@ final class Monitor {
         guard let start else { return }
         let elapsed = end.timeIntervalSince(start)
         guard elapsed > 0 else { return }
+        lastMeasuredSocketSample = end
         if networkDirty { refreshNetworks(now: arrival) }
 
         appRates.removeAll(keepingCapacity: true)
@@ -536,20 +571,15 @@ final class Monitor {
         }
         guard !paused, !sleeping, !resetInProgress else { return }
         let elapsed = previousTime.map { now.timeIntervalSince($0) }
-        let gap = elapsed.map { $0 <= 0 || $0 > 50 } ?? false
+        let gap = elapsed.map {
+            SamplingPolicy.isDiscontinuity(elapsed: $0, previousSeconds: previousInterval, currentSeconds: sampleInterval)
+        } ?? false
         if gap {
             resetSampling()
-            socketStatus = recordDetails ? .starting : .off
+            if recordDetails && cadence.socketSeconds != nil { socketStatus = .starting }
         }
         previousTime = now
-        if recordDetails {
-            if socketRead != nil, now.timeIntervalSince(lastSocketRequest) > 8 {
-                socketFailed(at: now)
-            }
-            startSockets(at: now)
-        } else if socketStatus != .off {
-            socketStatus = .off
-        }
+        previousInterval = sampleInterval
         if let readings = sampler.read(now: now) {
             if interfaceStatus != .active { interfaceStatus = .active }
             updateInterfaces(readings, now: now, elapsed: gap ? nil : elapsed)
@@ -560,23 +590,41 @@ final class Monitor {
             menuRates = nil
             latestDeviceRate = nil
         }
-        let visible = foreground
-        let saveInterval: Double = visible ? 15 : 45
-        if now.timeIntervalSince(lastSave) >= saveInterval { requestSave(showDashboard: visible) }
+
+        if recordDetails {
+            if cadence.socketSeconds != nil {
+                if socketRead != nil && now.timeIntervalSince(lastSocketRequest) > 8 {
+                    socketFailed(at: now)
+                }
+                startSockets(at: now)
+            } else if socketStatus != .deferred {
+                socketStatus = .deferred
+            }
+        } else if socketStatus != .off {
+            socketStatus = .off
+        }
+
+        if now.timeIntervalSince(lastSave) >= Double(cadence.flushSeconds) {
+            requestSave(showDashboard: foreground)
+        }
         updateCadence()
     }
 
     private func networkChanged(links: [String]) {
         networkDirty = true
-        let deadline = Date.now.addingTimeInterval(1)
-        for adapter in links where adapters.contains(where: { $0.id == adapter && $0.countsInTotal }) {
+        let deadline = Date.now.addingTimeInterval(2)
+        let physicalLinks = links.filter { name in adapters.contains { $0.id == name && $0.countsInTotal } }
+        for adapter in physicalLinks {
             assignments.invalidate(adapter)
             unsettledLinks[adapter] = deadline
+        }
+        if !preview && !physicalLinks.isEmpty {
+            if let timer, timer.fireDate > deadline { timer.fireDate = deadline }
         }
     }
 
     private func refreshNetworks(now: Date) {
-        let refreshInterval: Double = activeNetworkIDs.isEmpty ? 12 : 60
+        let refreshInterval: Double = activeNetworkIDs.isEmpty ? 30 : (foreground ? 90 : 300)
         guard networkDirty || now.timeIntervalSince(lastNetworkRead) >= refreshInterval else { return }
         networkDirty = false
         lastNetworkRead = now
@@ -608,58 +656,82 @@ final class Monitor {
     }
 
     private func updateInterfaces(_ readings: [InterfaceReading], now: Date, elapsed: Double?) {
-        var displayed = Dictionary(uniqueKeysWithValues: adapters.map { adapter in
-            var inactive = adapter
-            inactive.active = false
-            return (adapter.id, inactive)
-        })
-        var current: [String: InterfaceReading] = [:]
-        for reading in readings {
-            current[reading.adapter.id] = reading
-            displayed[reading.adapter.id] = reading.adapter
-        }
-        let list = displayed.values.sorted {
-            if $0.active != $1.active { return $0.active }
-            if $0.countsInTotal != $1.countsInTotal { return $0.countsInTotal }
-            return $0.id.localizedStandardCompare($1.id) == .orderedAscending
-        }
-        if list != adapters {
-            adapters = list
-            networkDirty = true
+        let current = Dictionary(uniqueKeysWithValues: readings.map { ($0.adapter.id, $0) })
+        if current.count != previousInterfaces.count ||
+            current.values.contains(where: { previousInterfaces[$0.adapter.id]?.adapter != $0.adapter }) {
+            var displayed = Dictionary(uniqueKeysWithValues: adapters.map { adapter in
+                var inactive = adapter
+                inactive.active = false
+                return (adapter.id, inactive)
+            })
+            for reading in readings { displayed[reading.adapter.id] = reading.adapter }
+            let list = displayed.values.sorted {
+                if $0.active != $1.active { return $0.active }
+                if $0.countsInTotal != $1.countsInTotal { return $0.countsInTotal }
+                return $0.id.localizedStandardCompare($1.id) == .orderedAscending
+            }
+            if list != adapters {
+                adapters = list
+                networkDirty = true
+            }
         }
         refreshNetworks(now: now)
         let previous = previousInterfaces
         previousInterfaces = current
         guard let elapsed else { return }
         let start = now.addingTimeInterval(-elapsed)
+        let slices = TrafficSlice.minutes(from: start, to: now)
 
         var rates: [String: Bytes] = [:]
         var device = Bytes()
+        var deviceSlices = [Bytes](repeating: .init(), count: slices.count)
         for (id, reading) in current {
             guard let last = previous[id], last.index == reading.index else { continue }
             let bytes = reading.bytes.since(last.bytes)
             let rate = bytes.rate(over: elapsed)
             rates[id] = rate
             if reading.adapter.countsInTotal { device += bytes }
-            if bytes.total > 0 || (reading.adapter.active && reading.adapter.countsInTotal && rates[id] != nil) {
-                let network = reading.adapter.countsInTotal
-                    ? (assignments.identity(on: id, since: start)?.id ?? NetworkIdentity.unassigned) : ""
-                record(now, .init(kind: .interface, adapter: id, name: id, network: network), bytes, peak: rate.total)
+            if id != "lo0", bytes.total > 0 { lastDetailActivity = now }
+            let network = reading.adapter.countsInTotal
+                ? (assignments.identity(on: id, since: start)?.id ?? NetworkIdentity.unassigned) : ""
+            if bytes.total > 0 || (reading.adapter.active && !network.isEmpty && network != NetworkIdentity.unassigned) {
+                let key = SeriesKey(kind: .interface, adapter: id, name: id, network: network)
+                for (index, slice) in slices.enumerated() {
+                    let portion = slice.portion(of: bytes)
+                    record(slice.time, key, portion, peak: rate.total)
+                    if reading.adapter.countsInTotal { deviceSlices[index] += portion }
+                }
             }
         }
 
         let rate = device.rate(over: elapsed)
         let hasActiveInterface = current.values.contains { $0.adapter.countsInTotal && $0.adapter.active }
         if interfaceStatus == .active, hasActiveInterface || device.total > 0 {
-            record(now, .init(kind: .interface, adapter: "", name: "device"), device, peak: rate.total)
+            let key = SeriesKey(kind: .interface, adapter: "", name: "device")
+            for (slice, portion) in zip(slices, deviceSlices) {
+                record(slice.time, key, portion, peak: rate.total)
+            }
             addAlerts(engine.rateAlerts(now: now, rate: rate.total, rules: rules, history: alerts))
         }
         if rate.total >= 2_000 { lastActiveTraffic = now }
         if latestDeviceRate != rate { latestDeviceRate = rate }
-        let compact = CompactMenuRates(rate)
-        if menuRates != compact { menuRates = compact }
-        append(LiveFrame(time: now, adapters: rates, total: rate, apps: appRates, detail: socketRates,
-                         breakBefore: breakBeforeFrame))
+        if (defaults.object(forKey: "menuBarVisible") == nil || defaults.bool(forKey: "menuBarVisible")),
+           !defaults.bool(forKey: "menuBarIconOnly") {
+            if menuRates == nil || latestPublishedMenuRate != rate {
+                latestPublishedMenuRate = rate
+                let compact = CompactMenuRates(rate)
+                if menuRates != compact { menuRates = compact }
+            }
+        } else if menuRates != nil {
+            menuRates = nil
+        }
+        let detailFreshness = Double(cadence.socketSeconds ?? 0) * 1.4
+        let hasDetail = cadence.socketSeconds != nil && lastMeasuredSocketSample.map {
+            now.timeIntervalSince($0) <= detailFreshness
+        } == true
+        append(LiveFrame(time: now, adapters: rates, total: rate,
+                         apps: hasDetail ? appRates : [:], detail: hasDetail ? socketRates : [:],
+                         breakBefore: breakBeforeFrame, socketsObserved: hasDetail))
         breakBeforeFrame = false
     }
 
@@ -689,13 +761,14 @@ final class Monitor {
         guard saveTask == nil, !resetInProgress else { return }
         let now = Date()
         lastSave = now
+        let prune = now.timeIntervalSince(lastPrune) >= 3600
+        guard showDashboard || prune || !networkNamesLoaded || !pending.isEmpty || !pendingNetworks.isEmpty else { return }
         let payload = pending
         let metadata = pendingNetworks
         pending.removeAll(keepingCapacity: true)
         pendingNetworks.removeAll(keepingCapacity: true)
-        let prune = now.timeIntervalSince(lastPrune) >= 3600
         let before = prune ? Calendar.current.date(byAdding: .day, value: -retentionDays, to: now) : nil
-        saveTask = Task {
+        saveTask = Task(priority: showDashboard ? .userInitiated : .utility) {
             defer { saveTask = nil }
             do {
                 try await store.write(Array(payload.values), networks: Array(metadata.values), pruneBefore: before)

@@ -107,6 +107,7 @@ struct LiveFrame: Sendable {
     var apps: [String: Bytes]
     var detail: [SeriesKey: Bytes]
     var breakBefore = false
+    var socketsObserved = true
 }
 
 enum HistoryRange: String, CaseIterable, Identifiable {
@@ -211,7 +212,7 @@ struct AlertEngine {
             alerts.append(.init(time: now, type: .threshold, title: "Speed limit alert",
                                 detail: "\(Display.rate(rate)) combined download and upload"))
         }
-        if rules.spike, recent.count >= 30, ready(.spike) {
+        if rules.spike, rate >= 1_000_000, recent.count >= 30, ready(.spike) {
             let ordered = recent.sorted()
             let median = ordered[ordered.count / 2]
             if rate >= max(1_000_000, median * 6) {

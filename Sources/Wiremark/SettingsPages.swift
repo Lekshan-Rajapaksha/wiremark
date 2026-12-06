@@ -156,12 +156,14 @@ struct SettingsPage: View {
         return VStack(alignment: .leading, spacing: 14) {
             PanelHeading(title: "Energy and performance")
             SettingRow(title: "Sampling mode",
-                       detail: "Automatic prioritizes Live Monitor when visible. Low impact samples less often in every view.") {
+                       detail: "Automatic slows down on battery. Low impact samples less often. Battery Saver records app and endpoint detail only in Live Monitor.") {
                 Picker("Sampling mode", selection: $monitor.energyMode) {
-                    ForEach(Monitor.EnergyMode.allCases) { option in Text(option.rawValue).tag(option) }
+                    ForEach(EnergyMode.allCases) { option in Text(option.rawValue).tag(option) }
                 }
                 .labelsHidden().frame(width: 124)
             }
+            Text(monitor.onBattery ? "Mac power source · Battery or UPS" : "Mac power source · Power adapter")
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.muted)
         }
         .panel()
     }

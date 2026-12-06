@@ -59,14 +59,18 @@ func lengthField(_ byteCount: Int) -> Data {
 // ICNS stores each PNG as a typed block with a big-endian length.
 let renditions = [("icp4", 16), ("icp5", 32), ("icp6", 64), ("ic07", 128),
                   ("ic08", 256), ("ic09", 512), ("ic10", 1024)]
-var blocks = Data()
-for (type, size) in renditions {
-    let png = try render(size: size)
-    blocks.append(Data(type.utf8))
-    blocks.append(lengthField(png.count + 8))
-    blocks.append(png)
+if destination.pathExtension == "png" {
+    try render(size: 256).write(to: destination)
+} else {
+    var blocks = Data()
+    for (type, size) in renditions {
+        let png = try render(size: size)
+        blocks.append(Data(type.utf8))
+        blocks.append(lengthField(png.count + 8))
+        blocks.append(png)
+    }
+    var icon = Data("icns".utf8)
+    icon.append(lengthField(blocks.count + 8))
+    icon.append(blocks)
+    try icon.write(to: destination)
 }
-var icon = Data("icns".utf8)
-icon.append(lengthField(blocks.count + 8))
-icon.append(blocks)
-try icon.write(to: destination)

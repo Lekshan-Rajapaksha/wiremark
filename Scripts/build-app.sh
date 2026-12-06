@@ -32,7 +32,11 @@ lipo -create "${binaries[@]}" -output "$bundle/Contents/MacOS/Wiremark"
 chmod +x "$bundle/Contents/MacOS/Wiremark"
 cp Resources/Info.plist "$bundle/Contents/Info.plist"
 swift Scripts/make-icon.swift "$bundle/Contents/Resources/Wiremark.icns"
-codesign --force --sign - --timestamp=none "$bundle"
+if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+    codesign --force --sign "$CODESIGN_IDENTITY" --options runtime --timestamp "$bundle"
+else
+    codesign --force --sign - --timestamp=none "$bundle"
+fi
 codesign --verify --strict "$bundle"
 ditto -c -k --keepParent "$bundle" "$output/Wiremark.zip"
 if [[ -d "$root/dist/Wiremark.app" ]]; then
