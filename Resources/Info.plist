@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>Wiremark</string>
+    <key>CFBundleExecutable</key>
+    <string>Wiremark</string>
+    <key>CFBundleIconFile</key>
+    <string>Wiremark</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.wiremark.monitor</string>
+    <key>CFBundleName</key>
+    <string>Wiremark</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.2.0</string>
+    <key>CFBundleVersion</key>
+    <string>3</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSLocationUsageDescription</key>
+    <string>Wiremark can use the name of the connected Wi-Fi network to label usage on this Mac.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Wiremark can use the name of the connected Wi-Fi network to label usage on this Mac.</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Wiremark</string>
+</dict>
+</plist>
