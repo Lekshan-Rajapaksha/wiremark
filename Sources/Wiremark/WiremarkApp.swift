@@ -38,6 +38,10 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
     }
 }
 
+private enum DashboardPresentation: String, Codable, Hashable {
+    case main
+}
+
 @main
 struct WiremarkApp: App {
     @NSApplicationDelegateAdaptor(AppLifecycle.self) private var lifecycle
@@ -45,11 +49,13 @@ struct WiremarkApp: App {
     @AppStorage("menuBarVisible") private var menuBarVisible = true
 
     var body: some Scene {
-        Window("Wiremark", id: "dashboard") {
+        WindowGroup("Wiremark", id: "dashboard", for: DashboardPresentation.self) { _ in
             DashboardWindow()
                 .environment(monitor)
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 940, minHeight: 660)
+        } defaultValue: {
+            .main
         }
         .defaultSize(width: 1180, height: 804)
         .windowStyle(.hiddenTitleBar)
@@ -65,9 +71,14 @@ struct WiremarkApp: App {
 }
 
 private struct MonitorCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
     var monitor: Monitor
 
     var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("Open Dashboard") { openWindow(id: "dashboard", value: DashboardPresentation.main) }
+                .keyboardShortcut("n")
+        }
         CommandGroup(after: .appInfo) {
             Button(monitor.paused ? "Resume Monitoring" : "Pause Monitoring") {
                 monitor.setPaused(!monitor.paused)
@@ -145,7 +156,7 @@ private struct WiremarkMenu: View {
         }
         Divider()
         Button("Open Dashboard") {
-            openWindow(id: "dashboard")
+            openWindow(id: "dashboard", value: DashboardPresentation.main)
             NSApp.activate(ignoringOtherApps: true)
         }
         Button(monitor.paused ? "Resume Monitoring" : "Pause Monitoring") {

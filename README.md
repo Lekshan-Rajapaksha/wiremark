@@ -38,7 +38,7 @@ Wiremark supports **macOS 14 or later** on **Apple silicon and Intel**. Open `Wi
 
 Check the [release notes](https://github.com/Lekshan-Rajapaksha/wiremark/releases/latest) for signing and notarization status. macOS Gatekeeper may block downloaded builds that lack Apple notarization. You can also [build from source](#build-from-source).
 
-Recording starts when Wiremark opens and continues with the dashboard closed. Click the menu-bar readout for full rates, use **Pause Monitoring** to take a break, or enable **Open at login** in Settings. Try **Settings → Preview data** to see sample charts.
+Recording starts when Wiremark opens. Close the dashboard with the red window button or **⌘W** to keep recording in the background. Use **Open Dashboard** in the menu bar to return, **Pause Monitoring** to take a break, or **Quit Wiremark** to stop recording and exit. Enable **Open at login** in Settings to start recording when you sign in. Try **Settings → Preview data** to see sample charts.
 
 ## Features
 
