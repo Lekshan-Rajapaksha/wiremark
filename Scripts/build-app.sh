@@ -4,6 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
 configuration="${CONFIGURATION:-release}"
+signing_identity="${CODESIGN_IDENTITY:-}"
+notary_profile="${NOTARY_KEYCHAIN_PROFILE:-}"
+if [[ -n "$notary_profile" && -z "$signing_identity" ]]; then
+    echo "Set CODESIGN_IDENTITY to a Developer ID Application identity to notarize Wiremark." >&2
+    exit 1
+fi
 if [[ $# -eq 0 ]]; then set -- arm64 x86_64; fi
 
 build_root="$root/.build"
@@ -32,8 +38,8 @@ lipo -create "${binaries[@]}" -output "$bundle/Contents/MacOS/Wiremark"
 chmod +x "$bundle/Contents/MacOS/Wiremark"
 cp Resources/Info.plist "$bundle/Contents/Info.plist"
 swift Scripts/make-icon.swift "$bundle/Contents/Resources/Wiremark.icns"
-if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
-    codesign --force --sign "$CODESIGN_IDENTITY" --options runtime --timestamp "$bundle"
+if [[ -n "$signing_identity" ]]; then
+    codesign --force --sign "$signing_identity" --options runtime --timestamp "$bundle"
 else
     codesign --force --sign - --timestamp=none "$bundle"
 fi
@@ -45,9 +51,24 @@ mkdir -p "$image_folder"
 ditto "$bundle" "$image_folder/Wiremark.app"
 ln -s /Applications "$image_folder/Applications"
 hdiutil create -volname Wiremark -fs HFS+ -srcfolder "$image_folder" -format UDZO "$output/Wiremark.dmg"
-if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
-    codesign --force --sign "$CODESIGN_IDENTITY" --timestamp "$output/Wiremark.dmg"
+if [[ -n "$signing_identity" ]]; then
+    codesign --force --sign "$signing_identity" --timestamp --identifier com.wiremark.monitor.dmg "$output/Wiremark.dmg"
     codesign --verify --strict "$output/Wiremark.dmg"
+fi
+if [[ -n "$notary_profile" ]]; then
+    notary_result="$output/notarization.json"
+    if ! xcrun notarytool submit "$output/Wiremark.dmg" --keychain-profile "$notary_profile" \
+        --wait --output-format json > "$notary_result"; then
+        cat "$notary_result" >&2
+        exit 1
+    fi
+    cat "$notary_result"
+    if [[ "$(/usr/bin/plutil -extract status raw "$notary_result")" != Accepted ]]; then
+        echo "Apple did not accept the notarization submission. Use the submission ID above to retrieve the notary log." >&2
+        exit 1
+    fi
+    xcrun stapler staple "$output/Wiremark.dmg"
+    xcrun stapler validate "$output/Wiremark.dmg"
 fi
 hdiutil verify "$output/Wiremark.dmg"
 

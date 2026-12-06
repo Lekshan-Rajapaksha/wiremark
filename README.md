@@ -89,6 +89,14 @@ The project uses SwiftUI, AppKit, SystemConfiguration, IOKit, and SQLite. It has
 
 ## Publish a release
 
-Upload `dist/Wiremark.dmg` as a GitHub release asset with the exact filename `Wiremark.dmg`. The download button points to the latest published release. The app is ad-hoc signed by default. To prepare an installer for public distribution, set `CODESIGN_IDENTITY` to a **Developer ID Application** identity before building. [Notarize and staple the signed DMG](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) before uploading it.
+For public distribution, install a **Developer ID Application** certificate and its private key in your macOS Keychain. Save an Apple notarization profile in Keychain, then build the release DMG. `notarytool` prompts for your app-specific password when you create the profile. [Apple Developer ID](https://developer.apple.com/developer-id/) · [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+
+```sh
+xcrun notarytool store-credentials Wiremark --apple-id '<Apple Account email>' --team-id '<Team ID>'
+CODESIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)' \
+NOTARY_KEYCHAIN_PROFILE=Wiremark ./Scripts/build-app.sh
+```
+
+The script signs the app and DMG, waits for Apple to accept the submission, and attaches and validates the notarization ticket on the DMG. Upload `dist/Wiremark.dmg` as `Wiremark.dmg` on the latest GitHub release. The README download button resolves to that asset.
 
 Report reproducible bugs or request features through [GitHub Issues](https://github.com/Lekshan-Rajapaksha/wiremark/issues).
