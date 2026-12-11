@@ -156,6 +156,8 @@ final class Monitor {
     @ObservationIgnored private var localDashboard = Dashboard()
 
     var latest: LiveFrame? { frames.last }
+    var latestSocketMeasurement: Date? { lastMeasuredSocketSample }
+    var socketSampleInterval: Int? { cadence.socketSeconds }
     func activePID(for name: String) -> Int32? { activeProcessIDs[name] }
     func networkTitle(_ id: String) -> String {
         if id == NetworkIdentity.unassigned { return "Unassigned traffic" }
@@ -545,6 +547,7 @@ final class Monitor {
         guard let start else { return }
         let elapsed = end.timeIntervalSince(start)
         guard elapsed > 0 else { return }
+        let slices = TrafficSlice.minutes(from: start, to: end)
         lastMeasuredSocketSample = end
         if networkDirty { refreshNetworks(now: end) }
 
@@ -554,7 +557,10 @@ final class Monitor {
             var attributed = key
             attributed.network = assignments.identity(on: key.adapter, since: start)?.id ?? NetworkIdentity.unassigned
             let rate = bytes.rate(over: elapsed)
-            record(end, attributed, bytes, peak: rate.total)
+            for slice in slices {
+                let portion = slice.portion(of: bytes)
+                if portion.total > 0 { record(slice.time, attributed, portion, peak: rate.total) }
+            }
             if key.kind == .app {
                 socketRates[key] = rate
                 appRates[key.name, default: .init()] += rate

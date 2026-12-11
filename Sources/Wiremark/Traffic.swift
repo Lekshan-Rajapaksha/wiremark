@@ -113,6 +113,31 @@ struct LiveFrame: Sendable {
     var measuredDuration: TimeInterval? = nil
 }
 
+enum LiveReadingState: Equatable {
+    case recording, paused, waiting, stale, unavailable, preview
+
+    init(paused: Bool, preview: Bool, unavailable: Bool, deadline: Date?, now: Date) {
+        if preview { self = .preview }
+        else if paused { self = .paused }
+        else if unavailable { self = .unavailable }
+        else if let deadline { self = now < deadline ? .recording : .stale }
+        else { self = .waiting }
+    }
+
+    var isCurrent: Bool { self == .recording || self == .preview }
+
+    var label: String {
+        switch self {
+        case .recording: "Recording"
+        case .paused: "Paused"
+        case .waiting: "Waiting for samples"
+        case .stale: "Waiting for a fresh sample"
+        case .unavailable: "Source unavailable"
+        case .preview: "Preview data"
+        }
+    }
+}
+
 enum HistoryRange: String, CaseIterable, Identifiable {
     case tenMinutes = "10 min", hour = "1 hour", today = "Today", week = "7 days"
     case thirtyDays = "30 days", month = "Month", custom = "Custom"

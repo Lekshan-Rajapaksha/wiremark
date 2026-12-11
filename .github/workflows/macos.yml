@@ -1,0 +1,46 @@
+name: macOS
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name != 'release'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-26-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check packaging inputs
+        run: |
+          plutil -lint Resources/Info.plist
+          bash -n Scripts/build-app.sh
+          bash -n Scripts/verify-dmg.sh
+      - name: Test Wiremark
+        run: swift test
+
+  verify-release:
+    if: github.event_name == 'release'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the published installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern Wiremark.dmg --dir "$RUNNER_TEMP"
+          bash Scripts/verify-dmg.sh "$RUNNER_TEMP/Wiremark.dmg" "$RELEASE_TAG"

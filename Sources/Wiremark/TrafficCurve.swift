@@ -82,13 +82,7 @@ enum TrafficCurve {
     }
 
     static func inspectedPoint(in points: [Point], at time: Date, width: Double, live: Bool) -> Point? {
-        var lower = 0
-        var upper = points.count
-        while lower < upper {
-            let middle = lower + (upper - lower) / 2
-            if points[middle].time < time { lower = middle + 1 }
-            else { upper = middle }
-        }
+        let lower = insertionIndex(in: points, for: time)
         if lower < points.count, points[lower].time == time { return points[lower] }
         let previous = lower > 0 ? points[lower - 1] : nil
         if !live {
@@ -100,5 +94,32 @@ enum TrafficCurve {
         let nextDistance = next.map { $0.time.timeIntervalSince(time) } ?? .infinity
         guard min(previousDistance, nextDistance) <= width / 2 else { return nil }
         return previousDistance <= nextDistance ? previous : next
+    }
+
+    static func adjacentPoint(in points: [Point], from time: Date?, by step: Int) -> Point? {
+        guard !points.isEmpty else { return nil }
+        guard let time else { return step > 0 ? points.first : points.last }
+        let index = insertionIndex(in: points, for: time)
+        let exact = points.indices.contains(index) && points[index].time == time
+        let next = exact || step < 0 ? index + step : index
+        return points[min(max(next, 0), points.count - 1)]
+    }
+
+    static func keyboardRange(from anchor: Date, to end: Date, width: Double, in interval: DateInterval) -> DateInterval? {
+        let start = max(interval.start, min(anchor, end))
+        let finish = min(interval.end, max(anchor, end).addingTimeInterval(width))
+        guard finish.timeIntervalSince(start) >= 60 else { return nil }
+        return DateInterval(start: start, end: finish)
+    }
+
+    private static func insertionIndex(in points: [Point], for time: Date) -> Int {
+        var lower = 0
+        var upper = points.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if points[middle].time < time { lower = middle + 1 }
+            else { upper = middle }
+        }
+        return lower
     }
 }

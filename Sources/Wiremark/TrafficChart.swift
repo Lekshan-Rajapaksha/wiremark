@@ -4,22 +4,53 @@ struct TrafficChart: View {
     var points: [Point]
     var interval: DateInterval
     var isRate = false
+    var rateEndsNow = true
     var bucketWidth: Double = 60
     var daily = false
     var markers: [TrafficAlert] = []
     var select: ((DateInterval) -> Void)? = nil
 
+    @FocusState private var keyboardFocused: Bool
+    @State private var keyboardTime: Date?
+    @State private var rangeStart: Date?
+
     var body: some View {
         let observed = points.filter(\.observed)
-        let high = ceiling(for: observed)
+        let activePoint = keyboardTime.flatMap { time in observed.first { $0.time == time } }
+        let plot = chart(observed: observed, high: ceiling(for: observed), keyboardTime: activePoint?.time)
+        return keyboardControls(plot, observed: observed)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(isRate ? "Live download and upload chart" : "Recorded download and upload chart")
+            .accessibilityValue(activePoint.map(sampleSummary) ?? summary(observed))
+            .accessibilityHint(select == nil ? "Use the arrow keys to inspect samples." :
+                "Use the arrow keys to inspect samples. Press Space to mark the start of a range and Return to zoom.")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: _ = move(by: 1, in: observed)
+                case .decrement: _ = move(by: -1, in: observed)
+                @unknown default: break
+                }
+            }
+            .accessibilityActions {
+                if select != nil {
+                    Button("Mark range start") { _ = markRangeStart(in: observed) }
+                    Button("Zoom to selected range") { _ = applyRange() }
+                        .disabled(keyboardRange == nil)
+                }
+            }
+    }
+
+    private func chart(observed: [Point], high: Double, keyboardTime: Date?) -> some View {
         let dates = tickDates
-        VStack(spacing: 6) {
+        return VStack(spacing: 6) {
             HStack(spacing: 9) {
                 GeometryReader { geometry in
                     ForEach(0...4, id: \.self) { index in
-                        Text(label(Int64(Double(4 - index) / 4 * high)))
+                        let tick = Int64(Double(4 - index) / 4 * high)
+                        let y = PlotScale.inset + PlotScale.height(in: geometry.size) * CGFloat(index) / 4
+                        Text(label(tick))
                             .frame(maxWidth: .infinity, alignment: .trailing)
-                            .position(x: geometry.size.width / 2, y: PlotScale.inset + PlotScale.height(in: geometry.size) * CGFloat(index) / 4)
+                            .position(x: geometry.size.width / 2, y: y)
                     }
                 }
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -32,7 +63,8 @@ struct TrafficChart: View {
                                gap: bucketWidth * 1.8, measuredBucketWidth: isRate || daily ? nil : bucketWidth)
                         .equatable()
                     PlotInteraction(points: observed, interval: interval, high: high,
-                                    bucketWidth: bucketWidth, isRate: isRate, daily: daily, select: select)
+                                    bucketWidth: bucketWidth, isRate: isRate, daily: daily,
+                                    keyboardTime: keyboardTime, keyboardRange: keyboardRange, select: select)
                 }
             }
             GeometryReader { geometry in
@@ -52,9 +84,57 @@ struct TrafficChart: View {
             .foregroundStyle(Ink.dim)
             .accessibilityHidden(true)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isRate ? "Live download and upload chart" : "Recorded download and upload chart")
-        .accessibilityValue(summary(observed))
+    }
+
+    private func keyboardControls(_ plot: some View, observed: [Point]) -> some View {
+        plot.focusable(!observed.isEmpty)
+        .focused($keyboardFocused)
+        .onKeyPress(.leftArrow) { move(by: -1, in: observed) ? .handled : .ignored }
+        .onKeyPress(.rightArrow) { move(by: 1, in: observed) ? .handled : .ignored }
+        .onKeyPress(.space, phases: .down) { _ in markRangeStart(in: observed) ? .handled : .ignored }
+        .onKeyPress(.return, phases: .down) { _ in applyRange() ? .handled : .ignored }
+        .onKeyPress(.escape) {
+            guard keyboardTime != nil || rangeStart != nil else { return .ignored }
+            resetKeyboardSelection()
+            return .handled
+        }
+        .onChange(of: keyboardFocused) { _, focused in
+            if !focused { resetKeyboardSelection() }
+        }
+        .onChange(of: interval) { previous, current in
+            if !isRate, previous.start != current.start { resetKeyboardSelection() }
+            if let keyboardTime, !current.contains(keyboardTime) { resetKeyboardSelection() }
+        }
+    }
+
+    private var keyboardRange: DateInterval? {
+        guard let rangeStart, let keyboardTime else { return nil }
+        return TrafficCurve.keyboardRange(from: rangeStart, to: keyboardTime, width: bucketWidth, in: interval)
+    }
+
+    private func move(by step: Int, in observed: [Point]) -> Bool {
+        guard let point = TrafficCurve.adjacentPoint(in: observed, from: keyboardTime, by: step) else { return false }
+        keyboardTime = point.time
+        return true
+    }
+
+    private func markRangeStart(in observed: [Point]) -> Bool {
+        guard select != nil, let time = keyboardTime ?? observed.first?.time else { return false }
+        keyboardTime = time
+        rangeStart = time
+        return true
+    }
+
+    private func applyRange() -> Bool {
+        guard let select, let keyboardRange else { return false }
+        resetKeyboardSelection()
+        select(keyboardRange)
+        return true
+    }
+
+    private func resetKeyboardSelection() {
+        keyboardTime = nil
+        rangeStart = nil
     }
 
     private func ceiling(for points: [Point]) -> Double {
@@ -79,11 +159,17 @@ struct TrafficChart: View {
 
     private func label(_ number: Int64) -> String { isRate ? Display.rate(number) : Display.bytes(number) }
 
+    private func sampleSummary(_ point: Point) -> String {
+        let time = point.time.formatted(.dateTime.month(.abbreviated).day().hour().minute().second())
+        let selection = rangeStart == nil ? "" : " · Range start marked"
+        return "\(time) · Download \(label(point.bytes.down)), upload \(label(point.bytes.up))\(selection)"
+    }
+
     private func axisLabel(_ date: Date) -> String {
         if daily { return date.formatted(.dateTime.weekday(.abbreviated)) }
         if isRate {
             let seconds = Int(interval.end.timeIntervalSince(date).rounded())
-            if seconds == 0 { return "Now" }
+            if seconds == 0 { return rateEndsNow ? "Now" : date.formatted(.dateTime.hour().minute().second()) }
             if seconds < 60 { return "−\(seconds)s" }
             let remainder = seconds % 60
             return "−\(seconds / 60)m" + (remainder == 0 ? "" : " \(remainder)s")
@@ -212,6 +298,8 @@ private struct PlotInteraction: View {
     var bucketWidth: Double
     var isRate: Bool
     var daily: Bool
+    var keyboardTime: Date?
+    var keyboardRange: DateInterval?
     var select: ((DateInterval) -> Void)?
 
     @State private var inspectedTime: Date?
@@ -221,7 +309,7 @@ private struct PlotInteraction: View {
         GeometryReader { geometry in
             let size = geometry.size
             let plotHeight = PlotScale.height(in: size)
-            let inspected = inspectedTime.flatMap {
+            let inspected = (keyboardTime ?? inspectedTime).flatMap {
                 TrafficCurve.inspectedPoint(in: points, at: $0, width: bucketWidth, live: isRate)
             }
             ZStack(alignment: .topLeading) {
@@ -230,7 +318,15 @@ private struct PlotInteraction: View {
                         .overlay { Rectangle().strokeBorder(Ink.blue.opacity(0.58)) }
                         .frame(width: max(1, drag.upperBound - drag.lowerBound), height: plotHeight)
                         .offset(x: drag.lowerBound, y: PlotScale.inset)
-                } else if let inspected {
+                } else if let keyboardRange {
+                    let left = PlotScale.x(for: keyboardRange.start, in: interval, width: size.width)
+                    let right = PlotScale.x(for: keyboardRange.end, in: interval, width: size.width)
+                    Rectangle().fill(Ink.blue.opacity(0.12))
+                        .overlay { Rectangle().strokeBorder(Ink.blue.opacity(0.58)) }
+                        .frame(width: max(1, right - left), height: plotHeight)
+                        .offset(x: left, y: PlotScale.inset)
+                }
+                if drag == nil, let inspected {
                     let x = PlotScale.x(for: inspected.time, in: interval, width: size.width)
                     Path { path in
                         path.move(to: CGPoint(x: x, y: PlotScale.inset))

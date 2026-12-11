@@ -22,8 +22,7 @@ struct LivePage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             filters
-            summary
-            chart
+            readings
             activeApps
         }
         .onChange(of: monitor.preview) { _, _ in
@@ -62,12 +61,25 @@ struct LivePage: View {
         return "Wi-Fi and Ethernet"
     }
 
-    private var available: Bool {
-        guard !monitor.paused || monitor.preview, let latest = monitor.latest else { return false }
-        return isObserved(latest) && (monitor.preview || focus != nil || monitor.interfaceStatus == .active)
+    @ViewBuilder private var readings: some View {
+        let sample = monitor.frames.last(where: isObserved)
+        let sampledAt = focus != nil && !monitor.preview ? monitor.latestSocketMeasurement : sample?.time
+        let seconds = focus == nil ? monitor.sampleInterval : (monitor.socketSampleInterval ?? monitor.sampleInterval)
+        let source = focus == nil ? monitor.interfaceStatus : monitor.socketStatus
+        let hasBaseline = source != .starting && (focus != nil || monitor.latestDeviceRate != nil)
+        let deadline = hasBaseline ? sampledAt.map { $0.addingTimeInterval(Double(max(5, seconds * 3))) } : nil
+        let now = Date.now
+        let updates = [now] + (deadline.flatMap { $0 > now ? [$0] : nil } ?? [])
+        TimelineView(.explicit(updates)) { context in
+            let state = LiveReadingState(paused: monitor.paused, preview: monitor.preview,
+                                         unavailable: source == .unavailable || source == .off || source == .deferred,
+                                         deadline: deadline, now: max(context.date, .now))
+            summary(state.isCurrent && monitor.latest.map(isObserved) == true)
+            chart(state: state, sampledAt: sampledAt)
+        }
     }
 
-    private var summary: some View {
+    private func summary(_ available: Bool) -> some View {
         let sample = monitor.latest.map(traffic) ?? .init()
         return HStack(spacing: 12) {
             Metric(title: "Download", value: available ? Display.rate(sample.down) : "—",
@@ -79,26 +91,35 @@ struct LivePage: View {
         }
     }
 
-    private var chart: some View {
+    private func chart(state: LiveReadingState, sampledAt: Date?) -> some View {
         let end = monitor.latest?.time ?? .now
         let start = end.addingTimeInterval(-Double(window.rawValue))
         let points = monitor.frames.filter { $0.time >= start }.map {
             Point(time: $0.time, bytes: traffic($0), observed: isObserved($0), breakBefore: $0.breakBefore,
                   measuredDuration: focus == nil ? $0.measuredDuration : nil)
         }
+        let hasSamples = points.contains(where: \.observed)
         return VStack(alignment: .leading, spacing: 15) {
             HStack(alignment: .top) {
-                PanelHeading(title: "Throughput", subtitle: focus.map { "Socket activity for \(AppIdentity(stored: $0).processName)" } ?? (monitor.sampleInterval == 1 ? "Sampled every second" : "Sampled about every \(monitor.sampleInterval) seconds"))
+                VStack(alignment: .leading, spacing: 5) {
+                    PanelHeading(title: "Throughput", subtitle: focus.map { "Socket activity for \(AppIdentity(stored: $0).processName)" } ?? (monitor.sampleInterval == 1 ? "Sampled every second" : "Sampled about every \(monitor.sampleInterval) seconds"))
+                    if hasSamples || sampledAt != nil {
+                        Text(sampledAt.map { "\(state.label) · Last sample \($0.formatted(.dateTime.hour().minute().second()))" } ?? state.label)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(state.isCurrent ? Ink.muted : Ink.amber)
+                            .monospacedDigit()
+                    }
+                }
                 Spacer()
                 TrafficLegend()
             }
-            if !points.contains(where: \.observed) {
-                EmptyState(icon: "waveform.path", title: monitor.paused ? "Monitoring is paused" : "Waiting for samples",
+            if !hasSamples {
+                EmptyState(icon: "waveform.path", title: state.label,
                            message: "Live download and upload rates will appear here.")
                     .frame(height: 215)
             } else {
                 TrafficChart(points: points, interval: DateInterval(start: start, end: end),
-                             isRate: true, bucketWidth: Double(max(9, monitor.sampleInterval)))
+                             isRate: true, rateEndsNow: state.isCurrent, bucketWidth: Double(max(9, monitor.sampleInterval)))
                     .frame(height: 226)
             }
         }

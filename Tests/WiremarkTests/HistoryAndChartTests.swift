@@ -134,4 +134,48 @@ final class HistoryAndChartTests: XCTestCase {
         XCTAssertEqual(line.map(\.time), [start, point.time])
         XCTAssertEqual(line.map(\.bytes), [point.bytes, point.bytes])
     }
+
+    func testSocketHistorySpanningAMinutePreservesBytesAcrossAdjacentReports() async throws {
+        let store = HistoryStore(path: ":memory:")
+        let boundary = Date(timeIntervalSince1970: 1_770_000_000)
+        let start = boundary.addingTimeInterval(-20)
+        let end = boundary.addingTimeInterval(40)
+        let key = SeriesKey(kind: .app, adapter: "en0", name: "Safari", network: "home")
+        let bytes = Bytes(down: 90, up: 21)
+        let rows = TrafficSlice.minutes(from: start, to: end).map { slice in
+            RecordedTraffic(time: slice.time, key: key, bytes: slice.portion(of: bytes), peak: 10)
+        }
+        try await store.write(rows)
+        let earlier = try await store.report(.init(interval: DateInterval(start: start, end: boundary),
+                                                   adapter: nil, kind: .app, network: "home"))
+        let later = try await store.report(.init(interval: DateInterval(start: boundary, end: end),
+                                                 adapter: nil, kind: .app, network: "home"))
+        XCTAssertEqual(earlier.totals, Bytes(down: 30, up: 7))
+        XCTAssertEqual(earlier.totals + later.totals, bytes)
+    }
+
+    func testKeyboardMovesBetweenObservedSamplesAndClipsRangeToView() {
+        let start = Date(timeIntervalSince1970: 1_770_000_000)
+        let next = start.addingTimeInterval(180)
+        let end = next.addingTimeInterval(12)
+        let observed = [Point(time: start, bytes: .init()), Point(time: next, bytes: .init())]
+        XCTAssertEqual(TrafficCurve.adjacentPoint(in: observed, from: nil, by: 1)?.time, start)
+        XCTAssertEqual(TrafficCurve.adjacentPoint(in: observed, from: start, by: 1)?.time, next)
+        XCTAssertEqual(TrafficCurve.adjacentPoint(in: observed, from: next, by: -1)?.time, start)
+        XCTAssertEqual(TrafficCurve.keyboardRange(from: next, to: start, width: 60,
+                                                   in: DateInterval(start: start, end: end)),
+                       DateInterval(start: start, end: end))
+    }
+
+    func testLiveReadingDistinguishesFreshStaleAndPausedSamples() {
+        let now = Date(timeIntervalSince1970: 1_770_000_000)
+        func state(_ deadline: Date?, paused: Bool = false, unavailable: Bool = false) -> LiveReadingState {
+            LiveReadingState(paused: paused, preview: false, unavailable: unavailable, deadline: deadline, now: now)
+        }
+        XCTAssertEqual(state(now.addingTimeInterval(1)), .recording)
+        XCTAssertEqual(state(now), .stale)
+        XCTAssertEqual(state(nil), .waiting)
+        XCTAssertEqual(state(now, paused: true), .paused)
+        XCTAssertEqual(state(now, unavailable: true), .unavailable)
+    }
 }

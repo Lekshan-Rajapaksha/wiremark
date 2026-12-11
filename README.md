@@ -51,6 +51,8 @@ Recording starts when Wiremark opens. Close the dashboard with the red window bu
 | **Alerts** | Monthly budget warnings, throughput thresholds, and spike detection, with optional macOS notifications. |
 | **Menu bar** | Stacked download and upload rates, with an icon-only option. |
 
+Live Monitor shows the time of the last sample and whether the reading is current. To inspect chart samples with the keyboard, tab to the chart and use the arrow keys. In Activity, press **Space** to mark a range start, move to the other end, and press **Return** to zoom. **Esc** clears the selection.
+
 On macOS 26 and later, key controls use Apple’s Liquid Glass. Earlier macOS versions and Reduce Transparency use solid dark controls.
 
 ## Power and CPU
@@ -63,12 +65,22 @@ On macOS 26 and later, key controls use Apple’s Liquid Glass. Earlier macOS ve
 
 Background writes are batched. Wiremark pauses sampling during sleep, skips many idle socket reads, and formats menu-bar rates only when the compact display is enabled. Slower samples still capture cumulative device bytes. Brief throughput spikes and short-lived connections can be missed at slower rates. Short CPU measurements and battery life vary with network activity, hardware, and system settings.
 
+To profile a running copy, find its PID in Activity Monitor and run the profiler for each sampling mode with Live Monitor visible, covered, and closed. Use at least 60 seconds per run, and keep power source and network activity comparable.
+
+```sh
+mkdir -p .build
+xcrun clang -O2 -Wall -Wextra Scripts/profile-wiremark.c -o .build/profile-wiremark
+.build/profile-wiremark <PID> 60
+```
+
+The profiler reports CPU time for Wiremark and its exited child processes, including `nettop`, package idle wakeups, and memory. On Macs that expose the process CPU energy counter, it also reports average CPU power for Wiremark itself. These measurements cover a short window and cannot predict battery life on their own.
+
 ## Measurements and privacy
 
 - **Device usage** comes from the Mac’s 64-bit interface counters. The overall total combines Wi-Fi and Ethernet. Tunnel and loopback interfaces can be inspected separately. Device totals include local transfers and protocol overhead, so they can differ from an ISP bill.
 - **Router usage** uses a salted identifier derived from the configured gateway’s hardware address in the local neighbor cache. Wiremark stores the identifier. Optional Wi-Fi names require Location Services. Traffic without a reliable router assignment appears under **Unassigned**.
 - **Apps and endpoints** use one-shot snapshots from macOS `nettop`. App rows use the owning bundle’s icon, including for nested helpers. Standalone processes use a process symbol. Short connections, VPNs, and proxies can affect coverage. Endpoint hostname lookup is optional and uses the system’s reverse DNS resolver.
-- **Charts and history** use local one-minute buckets. When a counter sample spans multiple minutes, the app allocates bytes in proportion to elapsed time and preserves the total. Solid curves pass through recorded values. Dashed connections mark gaps in recording. SQLite history lives at `~/Library/Application Support/Wiremark/traffic.sqlite3` and defaults to 90 days of retention.
+- **Charts and history** use local one-minute buckets. When a device, app, or endpoint counter sample spans multiple minutes, the app estimates each minute's share in proportion to elapsed time and preserves the total. Solid curves pass through the recorded or apportioned values. Dashed connections mark gaps in recording. SQLite history lives at `~/Library/Application Support/Wiremark/traffic.sqlite3` and defaults to 90 days of retention.
 - **Data stays on the Mac.** Wiremark has no account or telemetry and does not inspect packet payloads.
 
 ## Build from source
@@ -97,6 +109,16 @@ CODESIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)' \
 NOTARY_KEYCHAIN_PROFILE=Wiremark ./Scripts/build-app.sh
 ```
 
-The script signs the app and DMG, waits for Apple to accept the submission, and attaches and validates the notarization ticket on the DMG. Upload `dist/Wiremark.dmg` as `Wiremark.dmg` on the latest GitHub release. The README download button resolves to that asset.
+The script signs the app and DMG, waits for Apple to accept the submission, and attaches the notarization ticket. Run the installer check with the planned release tag before uploading `dist/Wiremark.dmg` as `Wiremark.dmg` on the latest GitHub release. The README download button resolves to that asset.
+
+```sh
+bash Scripts/verify-dmg.sh dist/Wiremark.dmg v1.4.0
+```
+
+GitHub Actions tests pull requests and `main` on Apple silicon and Intel. It also downloads and checks the installer when a release is published.
+
+## License
+
+Wiremark is available under the [MIT License](LICENSE).
 
 Report reproducible bugs or request features through [GitHub Issues](https://github.com/Lekshan-Rajapaksha/wiremark/issues).

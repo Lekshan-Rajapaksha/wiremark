@@ -37,6 +37,7 @@ done
 lipo -create "${binaries[@]}" -output "$bundle/Contents/MacOS/Wiremark"
 chmod +x "$bundle/Contents/MacOS/Wiremark"
 cp Resources/Info.plist "$bundle/Contents/Info.plist"
+cp LICENSE "$bundle/Contents/Resources/LICENSE"
 swift Scripts/make-icon.swift "$bundle/Contents/Resources/Wiremark.icns"
 if [[ -n "$signing_identity" ]]; then
     codesign --force --sign "$signing_identity" --options runtime --timestamp "$bundle"
